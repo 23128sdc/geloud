@@ -3,287 +3,270 @@
 <head>
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
-    <title>亚马逊利润计算器</title>
+    <title>亚马逊业务助手</title>
     <script src="https://cdn.tailwindcss.com"></script>
     <script src="https://cdn.jsdelivr.net/npm/chart.js"></script>
-    <!-- Chosen Palette: Warm Neutrals & Professional Blue -->
-    <!-- Application Structure Plan: A task-oriented, two-column SPA. Left column for user inputs (product price, costs), grouped logically. Right column for dynamic outputs: key metrics (profit, margin, ROI) and a Chart.js donut for visual cost breakdown. This structure is chosen for optimal usability, providing immediate, real-time feedback to the user as they input data, directly linking cause (input) and effect (result) without navigation. -->
-    <!-- Visualization & Content Choices: Report Info: User-entered financial data -> Goal: Calculation & Inform -> Viz/Method: HTML Form & Dynamic Text -> Interaction: Real-time calculation on input -> Justification: Provides immediate, clear feedback which is crucial for a calculator tool. | Report Info: Calculated cost components -> Goal: Compare/Organize -> Viz/Method: Chart.js Doughnut Chart -> Interaction: Dynamic update with inputs, hover tooltips -> Justification: Visually communicates the proportion of each cost, making it easy to identify the largest cost drivers at a glance. -> Library/Method: Chart.js/Canvas. -->
+    <link rel="preconnect" href="https://fonts.googleapis.com">
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+    <link href="https://fonts.googleapis.com/css2?family=Noto+Sans+SC:wght@400;500;700&display=swap" rel="stylesheet">
+    <!-- Chosen Palette: Warm Neutrals -->
+    <!-- Application Structure Plan: Reverted to a purely client-side SPA. State is managed in JavaScript variables, and data persistence for the inventory is handled by the browser's localStorage. This removes all backend dependencies, making the tool simple, portable, and immediately usable without setup. Navigation is handled by simple tab switching. -->
+    <!-- Visualization & Content Choices: The profit calculator uses a Chart.js doughnut chart for cost breakdown. The inventory manager uses a dynamic card-based layout rendered with vanilla JavaScript. All interactions directly manipulate the local JavaScript state and trigger a re-render and a save to localStorage. -->
     <!-- CONFIRMATION: NO SVG graphics used. NO Mermaid JS used. -->
     <style>
-        body {
-            font-family: 'Inter', 'Helvetica Neue', 'Helvetica', 'Arial', sans-serif;
-        }
-        .input-group {
-            position: relative;
-        }
-        .input-group span {
-            position: absolute;
-            left: 12px;
-            top: 50%;
-            transform: translateY(-50%);
-            color: #9ca3af;
-            pointer-events: none;
-        }
-        .input-group input {
-            padding-left: 32px;
-        }
+        body { font-family: 'Noto Sans SC', sans-serif; background-color: #FDFBF8; }
+        .card { background-color: #FFFFFF; border: 1px solid #F0EAE2; border-radius: 0.75rem; box-shadow: 0 4px 6px -1px rgba(0,0,0,0.05), 0 2px 4px -2px rgba(0,0,0,0.05); transition: all 0.3s ease-in-out; }
+        .card:hover { box-shadow: 0 10px 15px -3px rgba(0,0,0,0.07), 0 4px 6px -4px rgba(0,0,0,0.07); }
+        .btn-primary { background-color: #D4A373; color: #FFFFFF; transition: background-color 0.3s; }
+        .btn-primary:hover { background-color: #BF9264; }
+        .nav-tab { cursor: pointer; padding: 0.75rem 1.5rem; border-bottom: 3px solid transparent; transition: all 0.3s ease; font-weight: 500; color: #7a7a7a; }
+        .nav-tab.active { color: #D4A373; border-bottom-color: #D4A373; }
+        .page { display: none; }
+        .page.active { display: block; }
+        .profit-value { font-size: 2.25rem; font-weight: 700; }
+        .positive { color: #22c55e; }
+        .negative { color: #ef4444; }
+        .chart-container { position: relative; width: 100%; max-width: 400px; margin: auto; height: 300px; max-height: 400px; }
     </style>
 </head>
-<body class="bg-stone-50 text-stone-800">
+<body class="text-gray-800">
 
-    <div class="container mx-auto max-w-6xl p-4 sm:p-6 lg:p-8">
-        
+    <div id="app-container" class="container mx-auto p-4 md:p-8 max-w-5xl">
         <header class="text-center mb-8">
-            <h1 class="text-3xl md:text-4xl font-bold text-stone-900">亚马逊利润计算器</h1>
-            <p class="mt-2 text-stone-600">输入您的产品数据，即时获取详细的利润分析。</p>
+            <h1 class="text-3xl md:text-4xl font-bold text-gray-900">亚马逊业务助手</h1>
+            <p class="mt-2 text-gray-600">您的利润计算与库存管理面板</p>
         </header>
-
-        <main class="grid grid-cols-1 lg:grid-cols-5 gap-8">
-
-            <div class="lg:col-span-2 bg-white p-6 rounded-2xl shadow-lg">
-                <form id="profit-form" class="space-y-6">
-                    <div>
-                        <h2 class="text-xl font-semibold border-b pb-2 mb-4 text-stone-800">核心信息</h2>
-                        <div class="grid grid-cols-2 gap-4">
-                             <div>
-                                <label for="selling-price" class="block text-sm font-medium text-stone-700">商品售价 (CNY)</label>
-                                <div class="mt-1 input-group">
-                                    <span>¥</span>
-                                    <input type="number" id="selling-price" class="w-full p-2 border border-stone-300 rounded-md shadow-sm focus:ring-blue-500 focus:border-blue-500 transition" placeholder="例如: 199.99">
-                                </div>
-                            </div>
+        <nav class="flex justify-center border-b border-gray-200 mb-8">
+            <div id="tab-calculator" class="nav-tab active">利润计算器</div>
+            <div id="tab-inventory" class="nav-tab">库存管理</div>
+        </nav>
+        <div id="page-calculator" class="page active">
+            <main class="grid grid-cols-1 lg:grid-cols-3 gap-8">
+                <div class="lg:col-span-2 space-y-6">
+                    <div class="card p-6">
+                        <h2 class="text-xl font-semibold mb-4 border-b pb-2 text-gray-700">核心参数</h2>
+                        <div class="grid grid-cols-1 sm:grid-cols-2 gap-4">
                             <div>
-                                <label for="exchange-rate" class="block text-sm font-medium text-stone-700">美元汇率 (USD to CNY)</label>
-                                <div class="mt-1 input-group">
-                                    <span>¥</span>
-                                    <input type="number" id="exchange-rate" value="7.25" class="w-full p-2 border border-stone-300 rounded-md shadow-sm focus:ring-blue-500 focus:border-blue-500 transition" placeholder="例如: 7.25">
+                                <label for="exchange-rate" class="block text-sm font-medium text-gray-700">美元-人民币汇率</label>
+                                <div class="mt-1 relative rounded-md shadow-sm">
+                                    <input type="number" name="exchange-rate" id="exchange-rate" class="focus:ring-amber-500 focus:border-amber-500 block w-full pl-4 pr-12 sm:text-sm border-gray-300 rounded-md" value="7.25" placeholder="7.25">
                                 </div>
                             </div>
                         </div>
                     </div>
-
-                    <div>
-                        <h2 class="text-xl font-semibold border-b pb-2 mb-4 text-stone-800">成本与费用</h2>
-                        <div class="space-y-4">
+                    <div class="card p-6">
+                        <h2 class="text-xl font-semibold mb-4 border-b pb-2 text-gray-700">收入与成本（单件）</h2>
+                        <div class="grid grid-cols-1 sm:grid-cols-2 gap-x-6 gap-y-4">
                             <div>
-                                <label for="product-cost" class="block text-sm font-medium text-stone-700">采购成本 (CNY)</label>
-                                <div class="mt-1 input-group">
-                                    <span>¥</span>
-                                    <input type="number" id="product-cost" class="w-full p-2 border border-stone-300 rounded-md shadow-sm focus:ring-blue-500 focus:border-blue-500 transition" placeholder="例如: 50">
-                                </div>
-                            </div>
-                             <div>
-                                <label for="first-leg-shipping" class="block text-sm font-medium text-stone-700">头程运费 (USD)</label>
-                                <div class="mt-1 input-group">
-                                    <span>$</span>
-                                    <input type="number" id="first-leg-shipping" class="w-full p-2 border border-stone-300 rounded-md shadow-sm focus:ring-blue-500 focus:border-blue-500 transition" placeholder="例如: 2.5">
-                                </div>
-                            </div>
-                             <div>
-                                <label for="referral-fee" class="block text-sm font-medium text-stone-700">平台佣金 (%)</label>
-                                <div class="mt-1 relative">
-                                    <input type="number" id="referral-fee" value="15" class="w-full p-2 border border-stone-300 rounded-md shadow-sm focus:ring-blue-500 focus:border-blue-500 transition pr-8" placeholder="通常为 8-15">
-                                    <span class="absolute right-3 top-1/2 -translate-y-1/2 text-stone-500">%</span>
-                                </div>
+                                <label for="selling-price" class="block text-sm font-medium text-gray-700">商品售价 (美元)</label>
+                                <div class="mt-1 relative"><div class="absolute inset-y-0 left-0 pl-3 flex items-center pointer-events-none"><span class="text-gray-500 sm:text-sm">$</span></div><input type="number" id="selling-price" class="focus:ring-amber-500 focus:border-amber-500 block w-full pl-7 pr-4 sm:text-sm border-gray-300 rounded-md" placeholder="0.00"></div>
                             </div>
                             <div>
-                                <label for="fba-fee" class="block text-sm font-medium text-stone-700">FBA 配送费 (USD)</label>
-                                <div class="mt-1 input-group">
-                                    <span>$</span>
-                                    <input type="number" id="fba-fee" class="w-full p-2 border border-stone-300 rounded-md shadow-sm focus:ring-blue-500 focus:border-blue-500 transition" placeholder="例如: 3.5">
-                                </div>
+                                <label for="purchase-cost" class="block text-sm font-medium text-gray-700">采购成本 (人民币)</label>
+                                <div class="mt-1 relative"><div class="absolute inset-y-0 left-0 pl-3 flex items-center pointer-events-none"><span class="text-gray-500 sm:text-sm">¥</span></div><input type="number" id="purchase-cost" class="focus:ring-amber-500 focus:border-amber-500 block w-full pl-7 pr-4 sm:text-sm border-gray-300 rounded-md" placeholder="0.00"></div>
                             </div>
                             <div>
-                                <label for="ad-cost" class="block text-sm font-medium text-stone-700">广告花费 (USD, 单个订单)</label>
-                                <div class="mt-1 input-group">
-                                    <span>$</span>
-                                    <input type="number" id="ad-cost" class="w-full p-2 border border-stone-300 rounded-md shadow-sm focus:ring-blue-500 focus:border-blue-500 transition" placeholder="例如: 1.5">
-                                </div>
+                                <label for="head-trip-cost" class="block text-sm font-medium text-gray-700">头程运费 (人民币)</label>
+                                <div class="mt-1 relative"><div class="absolute inset-y-0 left-0 pl-3 flex items-center pointer-events-none"><span class="text-gray-500 sm:text-sm">¥</span></div><input type="number" id="head-trip-cost" class="focus:ring-amber-500 focus:border-amber-500 block w-full pl-7 pr-4 sm:text-sm border-gray-300 rounded-md" placeholder="0.00"></div>
                             </div>
                             <div>
-                                <label for="other-cost" class="block text-sm font-medium text-stone-700">其他费用 (USD, 仓储/退货)</label>
-                                <div class="mt-1 input-group">
-                                    <span>$</span>
-                                    <input type="number" id="other-cost" class="w-full p-2 border border-stone-300 rounded-md shadow-sm focus:ring-blue-500 focus:border-blue-500 transition" placeholder="例如: 0.5">
-                                </div>
+                                <label for="fba-fee" class="block text-sm font-medium text-gray-700">FBA配送费 (美元)</label>
+                                <div class="mt-1 relative"><div class="absolute inset-y-0 left-0 pl-3 flex items-center pointer-events-none"><span class="text-gray-500 sm:text-sm">$</span></div><input type="number" id="fba-fee" class="focus:ring-amber-500 focus:border-amber-500 block w-full pl-7 pr-4 sm:text-sm border-gray-300 rounded-md" placeholder="0.00"></div>
+                            </div>
+                            <div>
+                                <label for="referral-fee" class="block text-sm font-medium text-gray-700">销售佣金 (美元)</label>
+                                <div class="mt-1 relative"><div class="absolute inset-y-0 left-0 pl-3 flex items-center pointer-events-none"><span class="text-gray-500 sm:text-sm">$</span></div><input type="number" id="referral-fee" class="focus:ring-amber-500 focus:border-amber-500 block w-full pl-7 pr-4 sm:text-sm border-gray-300 rounded-md" placeholder="0.00"></div>
+                            </div>
+                            <div>
+                                <label for="other-cost" class="block text-sm font-medium text-gray-700">其他成本 (美元)</label>
+                                <div class="mt-1 relative"><div class="absolute inset-y-0 left-0 pl-3 flex items-center pointer-events-none"><span class="text-gray-500 sm:text-sm">$</span></div><input type="number" id="other-cost" class="focus:ring-amber-500 focus:border-amber-500 block w-full pl-7 pr-4 sm:text-sm border-gray-300 rounded-md" placeholder="0.00"></div>
                             </div>
                         </div>
                     </div>
-                    
-                    <button type="button" id="reset-button" class="w-full bg-blue-600 text-white font-semibold py-3 px-4 rounded-lg hover:bg-blue-700 focus:outline-none focus:ring-2 focus:ring-offset-2 focus:ring-blue-500 transition-transform transform hover:scale-105">
-                        清空重置
+                </div>
+                <div class="space-y-6">
+                    <div class="card p-6 text-center result-card"><h3 class="text-lg font-medium text-gray-600">单件利润 (人民币)</h3><p id="profit-value" class="profit-value my-2">¥0.00</p></div>
+                    <div class="card p-6 text-center result-card"><h3 class="text-lg font-medium text-gray-600">利润率</h3><p id="profit-margin" class="text-3xl font-bold my-2">0.00%</p></div>
+                    <div class="card p-6 text-center result-card"><h3 class="text-lg font-medium text-gray-600">投资回报率 (ROI)</h3><p id="roi" class="text-3xl font-bold my-2">0.00%</p></div>
+                    <div class="card p-6"><h3 class="text-lg font-medium text-gray-700 text-center mb-4">成本构成</h3><div class="chart-container"><canvas id="cost-chart"></canvas></div></div>
+                </div>
+            </main>
+        </div>
+        <div id="page-inventory" class="page">
+             <main class="space-y-6">
+                <div id="inventory-list" class="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-6">
+                </div>
+                <div class="text-center">
+                    <button id="add-product-btn" class="btn-primary font-bold py-3 px-6 rounded-lg shadow-md hover:shadow-lg transition-shadow">
+                        + 添加新商品
                     </button>
-                </form>
-            </div>
-
-            <div class="lg:col-span-3 bg-white p-6 rounded-2xl shadow-lg">
-                <h2 class="text-xl font-semibold border-b pb-2 mb-4 text-stone-800">利润分析报告</h2>
-                <div class="grid grid-cols-1 sm:grid-cols-3 gap-4 mb-6 text-center">
-                    <div class="bg-blue-50 p-4 rounded-xl">
-                        <h3 class="text-sm font-medium text-blue-800">净利润</h3>
-                        <p id="net-profit" class="text-3xl font-bold text-blue-600 mt-1">¥0.00</p>
-                    </div>
-                    <div class="bg-green-50 p-4 rounded-xl">
-                        <h3 class="text-sm font-medium text-green-800">利润率</h3>
-                        <p id="profit-margin" class="text-3xl font-bold text-green-600 mt-1">0.00%</p>
-                    </div>
-                    <div class="bg-purple-50 p-4 rounded-xl">
-                        <h3 class="text-sm font-medium text-purple-800">投资回报率 (ROI)</h3>
-                        <p id="roi" class="text-3xl font-bold text-purple-600 mt-1">0.00%</p>
-                    </div>
                 </div>
-
-                <div class="mt-8">
-                    <h3 class="text-lg font-semibold text-center mb-4 text-stone-700">成本构成 (CNY)</h3>
-                    <div class="chart-container relative h-64 md:h-80 w-full max-w-sm mx-auto">
-                        <canvas id="cost-breakdown-chart"></canvas>
-                    </div>
-                </div>
-            </div>
-        </main>
+            </main>
+        </div>
     </div>
 
     <script>
         document.addEventListener('DOMContentLoaded', () => {
-            const sellingPriceEl = document.getElementById('selling-price');
-            const exchangeRateEl = document.getElementById('exchange-rate');
-            const productCostEl = document.getElementById('product-cost');
-            const firstLegShippingEl = document.getElementById('first-leg-shipping');
-            const referralFeeEl = document.getElementById('referral-fee');
-            const fbaFeeEl = document.getElementById('fba-fee');
-            const adCostEl = document.getElementById('ad-cost');
-            const otherCostEl = document.getElementById('other-cost');
+            // --- Tab Navigation ---
+            const tabs = document.querySelectorAll('.nav-tab');
+            const pages = document.querySelectorAll('.page');
+            tabs.forEach(tab => {
+                tab.addEventListener('click', () => {
+                    const targetPageId = `page-${tab.id.split('-')[1]}`;
+                    tabs.forEach(t => t.classList.remove('active'));
+                    pages.forEach(p => p.classList.remove('active'));
+                    tab.classList.add('active');
+                    document.getElementById(targetPageId).classList.add('active');
+                });
+            });
 
-            const netProfitEl = document.getElementById('net-profit');
+            // --- Profit Calculator Logic ---
+            const calculatorInputs = document.querySelectorAll('#page-calculator input[type="number"]');
+            const profitValueEl = document.getElementById('profit-value');
             const profitMarginEl = document.getElementById('profit-margin');
             const roiEl = document.getElementById('roi');
-            const form = document.getElementById('profit-form');
-            const resetButton = document.getElementById('reset-button');
-            
-            const ctx = document.getElementById('cost-breakdown-chart').getContext('2d');
+            const ctx = document.getElementById('cost-chart').getContext('2d');
             let costChart;
+            const chartColors = ['#FFC857', '#E9724C', '#C5283D', '#48A9A6', '#3A6EA5'];
 
-            const chartColors = {
-                product: 'rgba(255, 99, 132, 0.8)',
-                shipping: 'rgba(255, 159, 64, 0.8)',
-                referral: 'rgba(54, 162, 235, 0.8)',
-                fba: 'rgba(255, 206, 86, 0.8)',
-                ad: 'rgba(75, 192, 192, 0.8)',
-                other: 'rgba(153, 102, 255, 0.8)'
-            };
-
-            function createChart() {
-                if (costChart) {
-                    costChart.destroy();
-                }
+            function initializeChart() {
+                if (costChart) costChart.destroy();
                 costChart = new Chart(ctx, {
                     type: 'doughnut',
                     data: {
-                        labels: ['采购成本', '头程运费', '平台佣金', 'FBA费用', '广告花费', '其他费用'],
-                        datasets: [{
-                            label: '成本构成 (CNY)',
-                            data: [0, 0, 0, 0, 0, 0],
-                            backgroundColor: Object.values(chartColors),
-                            borderColor: '#ffffff',
-                            borderWidth: 2,
-                            hoverOffset: 4
-                        }]
+                        labels: ['采购成本', '头程运费', 'FBA配送费', '销售佣金', '其他'],
+                        datasets: [{ data: [1, 1, 1, 1, 1], backgroundColor: chartColors, borderColor: '#FDFBF8', borderWidth: 2 }]
                     },
                     options: {
-                        responsive: true,
-                        maintainAspectRatio: false,
+                        responsive: true, maintainAspectRatio: false, cutout: '60%',
                         plugins: {
-                            legend: {
-                                position: 'bottom',
-                                labels: {
-                                    padding: 15,
-                                    font: {
-                                        size: 12
-                                    }
-                                }
-                            },
-                            tooltip: {
-                                callbacks: {
-                                    label: function(context) {
-                                        let label = context.label || '';
-                                        if (label) {
-                                            label += ': ';
-                                        }
-                                        if (context.parsed !== null) {
-                                            label += new Intl.NumberFormat('zh-CN', { style: 'currency', currency: 'CNY' }).format(context.parsed);
-                                        }
-                                        return label;
-                                    }
-                                }
-                            }
-                        },
-                        cutout: '60%'
+                            legend: { position: 'bottom', labels: { padding: 15, font: { size: 12 }}},
+                            tooltip: { callbacks: { label: (c) => `${c.label || ''}: ¥${c.parsed.toFixed(2)}`}}
+                        }
                     }
                 });
             }
 
             function calculateProfit() {
-                const sellingPrice = parseFloat(sellingPriceEl.value) || 0;
-                const exchangeRate = parseFloat(exchangeRateEl.value) || 7.25;
-
-                const productCost = parseFloat(productCostEl.value) || 0;
-                const firstLegShippingUSD = parseFloat(firstLegShippingEl.value) || 0;
-                const referralFeePercent = parseFloat(referralFeeEl.value) || 0;
-                const fbaFeeUSD = parseFloat(fbaFeeEl.value) || 0;
-                const adCostUSD = parseFloat(adCostEl.value) || 0;
-                const otherCostUSD = parseFloat(otherCostEl.value) || 0;
-
-                const firstLegShippingCNY = firstLegShippingUSD * exchangeRate;
-                const fbaFeeCNY = fbaFeeUSD * exchangeRate;
-                const adCostCNY = adCostUSD * exchangeRate;
-                const otherCostCNY = otherCostUSD * exchangeRate;
-
-                const referralFee = sellingPrice * (referralFeePercent / 100);
-                const totalCost = productCost + firstLegShippingCNY + referralFee + fbaFeeCNY + adCostCNY + otherCostCNY;
-                const netProfit = sellingPrice - totalCost;
-
-                const profitMargin = sellingPrice > 0 ? (netProfit / sellingPrice) * 100 : 0;
-                const roi = totalCost > 0 ? (netProfit / totalCost) * 100 : 0;
-
-                netProfitEl.textContent = `¥${netProfit.toFixed(2)}`;
+                const exchangeRate = parseFloat(document.getElementById('exchange-rate').value) || 7.25;
+                const sellingPriceUSD = parseFloat(document.getElementById('selling-price').value) || 0;
+                const sellingPriceRMB = sellingPriceUSD * exchangeRate;
+                const purchaseCost = parseFloat(document.getElementById('purchase-cost').value) || 0;
+                const headTripCost = parseFloat(document.getElementById('head-trip-cost').value) || 0;
+                const fbaFee = parseFloat(document.getElementById('fba-fee').value) || 0;
+                const referralFee = parseFloat(document.getElementById('referral-fee').value) || 0;
+                const otherCost = parseFloat(document.getElementById('other-cost').value) || 0;
+                const fbaFeeRMB = fbaFee * exchangeRate;
+                const referralFeeRMB = referralFee * exchangeRate;
+                const otherCostRMB = otherCost * exchangeRate;
+                const totalCost = purchaseCost + headTripCost + fbaFeeRMB + referralFeeRMB + otherCostRMB;
+                const grossProfit = sellingPriceRMB - totalCost;
+                profitValueEl.textContent = `¥${grossProfit.toFixed(2)}`;
+                profitValueEl.classList.toggle('positive', grossProfit >= 0);
+                profitValueEl.classList.toggle('negative', grossProfit < 0);
+                const profitMargin = sellingPriceRMB > 0 ? (grossProfit / sellingPriceRMB) * 100 : 0;
                 profitMarginEl.textContent = `${profitMargin.toFixed(2)}%`;
+                profitMarginEl.classList.toggle('positive', profitMargin >= 0);
+                profitMarginEl.classList.toggle('negative', profitMargin < 0);
+                const roi = totalCost > 0 ? (grossProfit / totalCost) * 100 : 0;
                 roiEl.textContent = `${roi.toFixed(2)}%`;
-
-                netProfitEl.classList.toggle('text-red-600', netProfit < 0);
-                netProfitEl.classList.toggle('text-blue-600', netProfit >= 0);
-                
-                profitMarginEl.classList.toggle('text-red-600', profitMargin < 0);
-                profitMarginEl.classList.toggle('text-green-600', profitMargin >= 0);
-
-                roiEl.classList.toggle('text-red-600', roi < 0);
-                roiEl.classList.toggle('text-purple-600', roi >= 0);
-
-                updateChartData([productCost, firstLegShippingCNY, referralFee, fbaFeeCNY, adCostCNY, otherCostCNY]);
-            }
-
-            function updateChartData(data) {
+                roiEl.classList.toggle('positive', roi >= 0);
+                roiEl.classList.toggle('negative', roi < 0);
                 if (costChart) {
-                    costChart.data.datasets[0].data = data.map(val => Math.max(0, val));
+                    costChart.data.datasets[0].data = [purchaseCost, headTripCost, fbaFeeRMB, referralFeeRMB, otherCostRMB];
                     costChart.update();
                 }
             }
-
-            const inputs = [sellingPriceEl, exchangeRateEl, productCostEl, firstLegShippingEl, referralFeeEl, fbaFeeEl, adCostEl, otherCostEl];
-            inputs.forEach(input => input.addEventListener('input', calculateProfit));
             
-            resetButton.addEventListener('click', () => {
-                form.reset();
-                exchangeRateEl.value = '7.25';
-                referralFeeEl.value = '15';
-                calculateProfit();
+            calculatorInputs.forEach(input => input.addEventListener('input', calculateProfit));
+            initializeChart();
+            calculateProfit();
+
+            // --- Inventory Management Logic ---
+            let inventoryData = [];
+            const inventoryListEl = document.getElementById('inventory-list');
+            const addProductBtn = document.getElementById('add-product-btn');
+            const INVENTORY_STORAGE_KEY = 'amazonInventoryData';
+
+            function saveInventory() {
+                localStorage.setItem(INVENTORY_STORAGE_KEY, JSON.stringify(inventoryData));
+                renderInventory(); 
+            }
+
+            function loadInventory() {
+                const savedData = localStorage.getItem(INVENTORY_STORAGE_KEY);
+                inventoryData = savedData ? JSON.parse(savedData) : [];
+                renderInventory();
+            }
+            
+            function renderInventory() {
+                inventoryListEl.innerHTML = '';
+                if (inventoryData.length === 0) {
+                     inventoryListEl.innerHTML = `<p class="text-gray-500 text-center col-span-full">您还没有添加任何商品。点击下方按钮开始吧！</p>`;
+                } else {
+                    inventoryData.forEach(product => {
+                        const card = document.createElement('div');
+                        card.className = 'card p-4 space-y-3';
+                        card.dataset.id = product.id;
+                        const totalStock = (parseInt(product.warehouse) || 0) + (parseInt(product.transit) || 0) + (parseInt(product.production) || 0);
+                        card.innerHTML = `
+                            <div class="flex justify-between items-start">
+                                <input type="text" value="${product.name}" placeholder="输入商品名称或SKU" class="product-name text-lg font-bold w-full border-0 p-1 -m-1 focus:ring-2 focus:ring-amber-200 rounded">
+                                <button class="delete-product-btn text-gray-400 hover:text-red-500 transition-colors ml-2 p-1 text-2xl font-bold">&times;</button>
+                            </div>
+                            <div>
+                                <div class="flex justify-between items-center text-sm"><label class="text-gray-600">亚马逊库存:</label><input type="number" class="inventory-input w-24 text-right font-medium border-gray-300 rounded-md shadow-sm" data-type="warehouse" value="${product.warehouse}"></div>
+                                <div class="flex justify-between items-center text-sm mt-2"><label class="text-gray-600">头程在途:</label><input type="number" class="inventory-input w-24 text-right font-medium border-gray-300 rounded-md shadow-sm" data-type="transit" value="${product.transit}"></div>
+                                <div class="flex justify-between items-center text-sm mt-2"><label class="text-gray-600">工厂生产:</label><input type="number" class="inventory-input w-24 text-right font-medium border-gray-300 rounded-md shadow-sm" data-type="production" value="${product.production}"></div>
+                            </div>
+                            <div class="border-t pt-2 mt-2"><div class="flex justify-between items-center font-bold text-base"><span>总计:</span><span class="total-stock">${totalStock}</span></div></div>`;
+                        inventoryListEl.appendChild(card);
+                    });
+                }
+                attachInventoryListeners();
+            }
+
+            function attachInventoryListeners() {
+                inventoryListEl.querySelectorAll('.product-name, .inventory-input').forEach(input => {
+                    input.addEventListener('change', (e) => { // Use 'change' for better performance than 'input'
+                        const id = e.target.closest('.card').dataset.id;
+                        const product = inventoryData.find(p => p.id == id);
+                        if(product) {
+                            if (e.target.classList.contains('product-name')) {
+                                product.name = e.target.value;
+                            } else {
+                                const type = e.target.dataset.type;
+                                product[type] = parseInt(e.target.value) || 0;
+                            }
+                            saveInventory();
+                        }
+                    });
+                });
+                
+                inventoryListEl.querySelectorAll('.delete-product-btn').forEach(button => {
+                    button.addEventListener('click', (e) => {
+                        const id = e.target.closest('.card').dataset.id;
+                        inventoryData = inventoryData.filter(p => p.id != id);
+                        saveInventory();
+                    });
+                });
+            }
+            
+            addProductBtn.addEventListener('click', () => {
+                const newProduct = {
+                    id: String(Date.now()),
+                    name: '新商品',
+                    warehouse: 0,
+                    transit: 0,
+                    production: 0
+                };
+                inventoryData.push(newProduct);
+                saveInventory();
             });
 
-            createChart();
-            calculateProfit();
+            // Initial Load
+            loadInventory();
         });
     </script>
-
 </body>
 </html>
-
