@@ -3,217 +3,372 @@
 <head>
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
-    <title>亚马逊业务助手 (本地版)</title>
+    <title>亚马逊AI业务平台</title>
     <script src="https://cdn.tailwindcss.com"></script>
     <script src="https://cdn.jsdelivr.net/npm/chart.js"></script>
     <link rel="preconnect" href="https://fonts.googleapis.com">
     <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
     <link href="https://fonts.googleapis.com/css2?family=Noto+Sans+SC:wght@400;500;700&display=swap" rel="stylesheet">
     <!-- Chosen Palette: Warm Neutrals -->
-    <!-- Application Structure Plan: A simplified, purely client-side SPA with four core modules: Profit Calculator, Inventory Management, Purchase Log, and a streamlined Shipment Log. All persistent data is stored in localStorage. -->
-    <!-- Visualization & Content Choices: Calculator uses Chart.js. Inventory uses a card layout. Purchase and Shipment Logs use dynamic HTML tables with custom confirmation modals for delete actions. -->
+    <!-- Application Structure Plan: A robust, cloud-first SPA with Gemini API integration. New AI features for replenishment suggestions and listing copy optimization are added to the inventory module. A generic AI modal is used to display results and handle loading/error states. -->
+    <!-- Visualization & Content Choices: Calculator uses Chart.js. Inventory, Purchase, and Shipment logs use dynamic tables/cards. A custom modal handles all confirmations. -->
     <!-- CONFIRMATION: NO SVG graphics used. NO Mermaid JS used. -->
     <style>
         body { font-family: 'Noto Sans SC', sans-serif; background-color: #FDFBF8; }
         .card { background-color: #FFFFFF; border: 1px solid #F0EAE2; border-radius: 0.75rem; box-shadow: 0 4px 6px -1px rgba(0,0,0,0.05), 0 2px 4px -2px rgba(0,0,0,0.05); }
         .btn-primary { background-color: #D4A373; color: #FFFFFF; transition: background-color 0.3s; }
         .btn-primary:hover:not(:disabled) { background-color: #BF9264; }
+        .btn-ai { background: linear-gradient(135deg, #667eea 0%, #764ba2 100%); color: white; }
+        .btn-ai:hover:not(:disabled) { background: linear-gradient(135deg, #5a6fd8 0%, #653e8f 100%); }
         .nav-tab { cursor: pointer; padding: 0.75rem 1.5rem; border-bottom: 3px solid transparent; transition: all 0.3s ease; font-weight: 500; color: #7a7a7a; }
         .nav-tab.active { color: #D4A373; border-bottom-color: #D4A373; }
-        .page { display: none; }
-        .page.active { display: block; }
+        .page, .view { display: none; }
+        .page.active, .view.active { display: block; }
         .chart-container { position: relative; width: 100%; max-width: 400px; margin: auto; height: 300px; max-height: 400px; }
         button:disabled { background-color: #e5e7eb; color: #9ca3af; cursor: not-allowed; opacity: 0.7; }
         .data-table input, .data-table select { width: 100%; border: 1px solid #d1d5db; border-radius: 0.375rem; padding: 0.25rem 0.5rem; font-size: 0.875rem; }
         .table-responsive { overflow-x: auto; }
         .modal-overlay { position: fixed; top: 0; left: 0; right: 0; bottom: 0; background-color: rgba(0,0,0,0.5); display: flex; align-items: center; justify-content: center; z-index: 50; visibility: hidden; opacity: 0; transition: opacity 0.3s; }
         .modal-overlay.visible { visibility: visible; opacity: 1; }
-        .modal-content { background: white; padding: 2rem; border-radius: 0.75rem; width: 90%; max-width: 400px; text-align: center; }
+        .modal-content { background: white; padding: 2rem; border-radius: 0.75rem; width: 90%; max-width: 500px; text-align: left; }
+        #loading-view { position: fixed; top: 0; left: 0; right: 0; bottom: 0; background: #FDFBF8; z-index: 100; display: flex; align-items: center; justify-content: center; }
+        #loading-spinner, .modal-spinner { border: 4px solid rgba(0, 0, 0, 0.1); width: 36px; height: 36px; border-radius: 50%; border-left-color: #D4A373; animation: spin 1s ease infinite; }
+        @keyframes spin { to { transform: rotate(360deg); } }
+        .ai-response { white-space: pre-wrap; line-height: 1.7; text-align: left; }
     </style>
 </head>
 <body class="text-gray-800">
 
-    <div class="container mx-auto p-4 md:p-8 max-w-7xl">
-        <header class="text-center mb-8">
-            <h1 class="text-3xl md:text-4xl font-bold text-gray-900">亚马逊业务助手</h1>
-            <p class="mt-2 text-gray-600">您的利润、库存与进出货管理面板</p>
-        </header>
+    <div id="loading-view" class="view active"><div id="loading-spinner"></div></div>
 
-        <nav class="flex justify-center border-b border-gray-200 mb-8">
-            <div id="tab-calculator" class="nav-tab active">利润计算器</div>
-            <div id="tab-inventory" class="nav-tab">库存管理</div>
-            <div id="tab-purchase" class="nav-tab">采购记录</div>
-            <div id="tab-shipment" class="nav-tab">出货记录</div>
-        </nav>
-        
-        <div id="page-calculator" class="page active"></div>
-        <div id="page-inventory" class="page"></div>
-        <div id="page-purchase" class="page"></div>
-        <div id="page-shipment" class="page"></div>
-    </div>
-
-    <div id="confirm-modal" class="modal-overlay">
-        <div class="modal-content">
-            <p id="modal-text" class="text-lg font-medium mb-6">您确定要执行此操作吗？</p>
-            <div class="flex justify-center gap-4">
-                <button id="modal-cancel-btn" class="btn-secondary px-6 py-2 rounded-md font-semibold">取消</button>
-                <button id="modal-confirm-btn" class="btn-primary px-6 py-2 rounded-md font-semibold bg-red-600 hover:bg-red-700">确定删除</button>
+    <div id="auth-view" class="view">
+        <div class="min-h-screen flex items-center justify-center bg-gray-50">
+            <div class="max-w-md w-full space-y-8 p-10 bg-white rounded-xl shadow-lg">
+                <div>
+                    <h2 class="mt-6 text-center text-3xl font-extrabold text-gray-900">登录或注册账户</h2>
+                    <p class="mt-2 text-center text-sm text-gray-600">云端同步您的所有业务数据</p>
+                </div>
+                <form id="auth-form" class="mt-8 space-y-6">
+                    <div class="rounded-md shadow-sm -space-y-px">
+                        <div><input id="email" type="email" required class="appearance-none rounded-none relative block w-full px-3 py-2 border border-gray-300 placeholder-gray-500 text-gray-900 rounded-t-md focus:outline-none focus:ring-amber-500 focus:border-amber-500 sm:text-sm" placeholder="邮箱地址"></div>
+                        <div><input id="password" type="password" required class="appearance-none rounded-none relative block w-full px-3 py-2 border border-gray-300 placeholder-gray-500 text-gray-900 rounded-b-md focus:outline-none focus:ring-amber-500 focus:border-amber-500 sm:text-sm" placeholder="密码 (至少6位)"></div>
+                    </div>
+                    <p id="auth-error" class="text-red-500 text-sm h-4"></p>
+                    <div class="flex flex-col space-y-4">
+                        <button type="submit" id="login-btn" class="btn-primary w-full flex justify-center py-2 px-4 rounded-md">登录</button>
+                        <button type="button" id="register-btn" class="btn-secondary w-full flex justify-center py-2 px-4 rounded-md">注册新账户</button>
+                    </div>
+                </form>
             </div>
         </div>
     </div>
 
-    <script>
-        document.addEventListener('DOMContentLoaded', () => {
-            
-            const confirmModal = document.getElementById('confirm-modal');
-            const modalText = document.getElementById('modal-text');
-            const modalConfirmBtn = document.getElementById('modal-confirm-btn');
-            const modalCancelBtn = document.getElementById('modal-cancel-btn');
-            let confirmCallback = null;
+    <div id="app-view" class="view">
+        <div class="container mx-auto p-4 md:p-8 max-w-7xl">
+            <header class="text-center mb-8">
+                <h1 class="text-3xl md:text-4xl font-bold text-gray-900">亚马逊AI业务平台</h1>
+                 <div id="user-info" class="text-sm text-gray-600 mt-2"></div>
+            </header>
+            <nav class="flex justify-center border-b border-gray-200 mb-8">
+                <div id="tab-calculator" class="nav-tab active">利润计算器</div>
+                <div id="tab-inventory" class="nav-tab">库存管理</div>
+                <div id="tab-purchase" class="nav-tab">采购记录</div>
+                <div id="tab-shipment" class="nav-tab">出货记录</div>
+            </nav>
+            <div id="page-calculator" class="page active"></div>
+            <div id="page-inventory" class="page"></div>
+            <div id="page-purchase" class="page"></div>
+            <div id="page-shipment" class="page"></div>
+        </div>
+    </div>
+    
+    <div id="confirm-modal" class="modal-overlay">
+         <div class="modal-content text-center">
+            <p id="modal-text" class="text-lg font-medium mb-6"></p>
+            <div class="flex justify-center gap-4">
+                <button id="modal-cancel-btn" class="btn-secondary px-6 py-2 rounded-md font-semibold">取消</button>
+                <button id="modal-confirm-btn" class="btn-primary px-6 py-2 rounded-md font-semibold bg-red-600 hover:bg-red-700">确定</button>
+            </div>
+        </div>
+    </div>
 
-            function showConfirmModal(text, onConfirm) {
-                modalText.textContent = text;
-                confirmCallback = onConfirm;
-                confirmModal.classList.add('visible');
+    <div id="ai-modal" class="modal-overlay">
+        <div class="modal-content">
+            <h3 id="ai-modal-title" class="text-xl font-bold mb-4 text-gray-800"></h3>
+            <div id="ai-modal-content" class="my-4 text-gray-700 max-h-[60vh] overflow-y-auto">
+                <div class="modal-spinner mx-auto"></div>
+            </div>
+            <div class="text-right">
+                <button id="ai-modal-close-btn" class="btn-secondary px-6 py-2 rounded-md font-semibold">关闭</button>
+            </div>
+        </div>
+    </div>
+
+     <div id="keyword-modal" class="modal-overlay">
+        <div class="modal-content">
+            <h3 class="text-xl font-bold mb-4 text-gray-800">输入产品核心卖点</h3>
+            <form id="keyword-form">
+                <textarea id="keyword-input" placeholder="例如：柔软硅胶, 易清洗, 耐高温 (用逗号分隔)" class="w-full h-24 p-2 border border-gray-300 rounded-md" required></textarea>
+                <div class="flex justify-end gap-4 mt-4">
+                    <button type="button" id="keyword-modal-cancel-btn" class="btn-secondary px-6 py-2 rounded-md font-semibold">取消</button>
+                    <button type="submit" class="btn-primary px-6 py-2 rounded-md font-semibold">生成文案</button>
+                </div>
+            </form>
+        </div>
+    </div>
+
+    <script type="module">
+        import { initializeApp } from "https://www.gstatic.com/firebasejs/11.6.1/firebase-app.js";
+        import { getAuth, onAuthStateChanged, createUserWithEmailAndPassword, signInWithEmailAndPassword, signOut } from "https://www.gstatic.com/firebasejs/11.6.1/firebase-auth.js";
+        import { getFirestore, doc, setDoc, onSnapshot } from "https://www.gstatic.com/firebasejs/11.6.1/firestore.js";
+
+        // --- Firebase Configuration ---
+        const firebaseConfig = {
+            apiKey: "AIzaSyDNWWt577Hwx2cb_WkPreGNYWAKBH5chI0",
+            authDomain: "my-business-app-8dead.firebaseapp.com",
+            projectId: "my-business-app-8dead",
+            storageBucket: "my-business-app-8dead.firebasestorage.app",
+            messagingSenderId: "176545740963",
+            appId: "1:176545740963:web:a5d7822593f69cc435a716"
+        };
+        // --- End of Firebase Config ---
+
+        let appData = {};
+        let userId = null;
+        let dbUnsubscribe = null;
+        let isAppInitialized = false;
+
+        const app = initializeApp(firebaseConfig);
+        const auth = getAuth(app);
+        const db = getFirestore(app);
+        const appId = typeof __app_id !== 'undefined' ? __app_id : 'default-app-id';
+
+        const loadingView = document.getElementById('loading-view');
+        const authView = document.getElementById('auth-view');
+        const appView = document.getElementById('app-view');
+
+        onAuthStateChanged(auth, user => {
+            if (dbUnsubscribe) {
+                dbUnsubscribe();
+                dbUnsubscribe = null;
             }
-
-            function hideConfirmModal() {
-                confirmModal.classList.remove('visible');
-                confirmCallback = null;
-            }
-            
-            modalConfirmBtn.addEventListener('click', () => {
-                if (confirmCallback) confirmCallback();
-                hideConfirmModal();
-            });
-            modalCancelBtn.addEventListener('click', hideConfirmModal);
-            confirmModal.addEventListener('click', (e) => {
-                if (e.target === confirmModal) hideConfirmModal();
-            });
-
-            function initializeApp() {
-                setupEventListeners();
-                initializeCalculator();
-                initializeInventory();
-                initializePurchase();
-                initializeShipment();
-                renderActivePage();
-            }
-
-            function renderActivePage() {
-                const activeTab = document.querySelector('.nav-tab.active');
-                if (!activeTab) return;
-                const pageId = activeTab.id.split('-')[1];
-                if (pageId === 'inventory') renderInventory();
-                else if (pageId === 'purchase') renderPurchaseLog();
-                else if (pageId === 'shipment') renderShipmentLog();
-            }
-
-            function setupEventListeners() {
-                document.querySelectorAll('.nav-tab').forEach(tab => {
-                    tab.addEventListener('click', () => {
-                        document.querySelectorAll('.nav-tab').forEach(t => t.classList.remove('active'));
-                        document.querySelectorAll('.page').forEach(p => p.classList.remove('active'));
-                        tab.classList.add('active');
-                        document.getElementById(`page-${tab.id.split('-')[1]}`).classList.add('active');
-                        renderActivePage();
-                    });
-                });
-            }
-
-            function initializeCalculator() {
-                const page = document.getElementById('page-calculator');
-                page.innerHTML = `<main class="grid grid-cols-1 lg:grid-cols-3 gap-8 max-w-5xl mx-auto"><div class="lg:col-span-2 space-y-6"><div class="card p-6"><h2 class="text-xl font-semibold mb-4 border-b pb-2 text-gray-700">核心参数</h2><div class="grid grid-cols-1 sm:grid-cols-2 gap-4"><div><label for="exchange-rate" class="block text-sm font-medium text-gray-700">美元-人民币汇率</label><input type="number" id="exchange-rate" class="mt-1 focus:ring-amber-500 focus:border-amber-500 block w-full pl-4 pr-12 sm:text-sm border-gray-300 rounded-md" value="7.25"></div></div></div><div class="card p-6"><h2 class="text-xl font-semibold mb-4 border-b pb-2 text-gray-700">收入与成本（单件）</h2><div class="grid grid-cols-1 sm:grid-cols-2 gap-x-6 gap-y-4"><div><label for="selling-price" class="block text-sm font-medium text-gray-700">商品售价 (美元)</label><div class="mt-1 relative"><div class="absolute inset-y-0 left-0 pl-3 flex items-center pointer-events-none text-gray-500 sm:text-sm">$</div><input type="number" id="selling-price" class="focus:ring-amber-500 focus:border-amber-500 block w-full pl-7 pr-4 sm:text-sm border-gray-300 rounded-md" placeholder="0.00"></div></div><div><label for="purchase-cost" class="block text-sm font-medium text-gray-700">采购成本 (人民币)</label><div class="mt-1 relative"><div class="absolute inset-y-0 left-0 pl-3 flex items-center pointer-events-none text-gray-500 sm:text-sm">¥</div><input type="number" id="purchase-cost" class="focus:ring-amber-500 focus:border-amber-500 block w-full pl-7 pr-4 sm:text-sm border-gray-300 rounded-md" placeholder="0.00"></div></div><div><label for="head-trip-cost" class="block text-sm font-medium text-gray-700">头程运费 (人民币)</label><div class="mt-1 relative"><div class="absolute inset-y-0 left-0 pl-3 flex items-center pointer-events-none text-gray-500 sm:text-sm">¥</div><input type="number" id="head-trip-cost" class="focus:ring-amber-500 focus:border-amber-500 block w-full pl-7 pr-4 sm:text-sm border-gray-300 rounded-md" placeholder="0.00"></div></div><div><label for="fba-fee" class="block text-sm font-medium text-gray-700">FBA配送费 (美元)</label><div class="mt-1 relative"><div class="absolute inset-y-0 left-0 pl-3 flex items-center pointer-events-none text-gray-500 sm:text-sm">$</div><input type="number" id="fba-fee" class="focus:ring-amber-500 focus:border-amber-500 block w-full pl-7 pr-4 sm:text-sm border-gray-300 rounded-md" placeholder="0.00"></div></div><div><label for="referral-fee" class="block text-sm font-medium text-gray-700">销售佣金 (美元)</label><div class="mt-1 relative"><div class="absolute inset-y-0 left-0 pl-3 flex items-center pointer-events-none text-gray-500 sm:text-sm">$</div><input type="number" id="referral-fee" class="focus:ring-amber-500 focus:border-amber-500 block w-full pl-7 pr-4 sm:text-sm border-gray-300 rounded-md" placeholder="0.00"></div></div><div><label for="other-cost" class="block text-sm font-medium text-gray-700">其他成本 (美元)</label><div class="mt-1 relative"><div class="absolute inset-y-0 left-0 pl-3 flex items-center pointer-events-none text-gray-500 sm:text-sm">$</div><input type="number" id="other-cost" class="focus:ring-amber-500 focus:border-amber-500 block w-full pl-7 pr-4 sm:text-sm border-gray-300 rounded-md" placeholder="0.00"></div></div></div></div></div><div class="space-y-6"><div class="card p-6 text-center"><h3 class="text-lg font-medium text-gray-600">单件利润 (人民币)</h3><p id="profit-value" class="text-2xl font-bold my-2">¥0.00</p></div><div class="card p-6 text-center"><h3 class="text-lg font-medium text-gray-600">利润率</h3><p id="profit-margin" class="text-3xl font-bold my-2">0.00%</p></div><div class="card p-6 text-center"><h3 class="text-lg font-medium text-gray-600">投资回报率 (ROI)</h3><p id="roi" class="text-3xl font-bold my-2">0.00%</p></div><div class="card p-6"><h3 class="text-lg font-medium text-gray-700 text-center mb-4">成本构成</h3><div class="chart-container"><canvas id="cost-chart"></canvas></div></div></div></main>`;
-                let costChart; const ctx = page.querySelector('#cost-chart').getContext('2d'); const chartColors = ['#FFC857', '#E9724C', '#C5283D', '#48A9A6', '#3A6EA5']; function initializeChart() { if (costChart) costChart.destroy(); costChart = new Chart(ctx, { type: 'doughnut', data: { labels: ['采购成本', '头程运费', 'FBA配送费', '销售佣金', '其他'], datasets: [{ data: [1, 1, 1, 1, 1], backgroundColor: chartColors, borderColor: '#FDFBF8', borderWidth: 2 }] }, options: { responsive: true, maintainAspectRatio: false, cutout: '60%', plugins: { legend: { position: 'bottom', labels: { padding: 15, font: { size: 12 }}}, tooltip: { callbacks: { label: (c) => `${c.label || ''}: ¥${c.parsed.toFixed(2)}`}} } } }); } function calculateProfit() { const exchangeRate = parseFloat(page.querySelector('#exchange-rate').value) || 7.25; const sellingPriceUSD = parseFloat(page.querySelector('#selling-price').value) || 0; const sellingPriceRMB = sellingPriceUSD * exchangeRate; const purchaseCost = parseFloat(page.querySelector('#purchase-cost').value) || 0; const headTripCost = parseFloat(page.querySelector('#head-trip-cost').value) || 0; const fbaFee = parseFloat(page.querySelector('#fba-fee').value) || 0; const referralFee = parseFloat(page.querySelector('#referral-fee').value) || 0; const otherCost = parseFloat(page.querySelector('#other-cost').value) || 0; const fbaFeeRMB = fbaFee * exchangeRate; const referralFeeRMB = referralFee * exchangeRate; const otherCostRMB = otherCost * exchangeRate; const totalCost = purchaseCost + headTripCost + fbaFeeRMB + referralFeeRMB + otherCostRMB; const grossProfit = sellingPriceRMB - totalCost; page.querySelector('#profit-value').textContent = `¥${grossProfit.toFixed(2)}`; page.querySelector('#profit-value').classList.toggle('positive', grossProfit >= 0); page.querySelector('#profit-value').classList.toggle('negative', grossProfit < 0); const profitMargin = sellingPriceRMB > 0 ? (grossProfit / sellingPriceRMB) * 100 : 0; page.querySelector('#profit-margin').textContent = `${profitMargin.toFixed(2)}%`; page.querySelector('#profit-margin').classList.toggle('positive', profitMargin >= 0); page.querySelector('#profit-margin').classList.toggle('negative', profitMargin < 0); const roi = totalCost > 0 ? (grossProfit / totalCost) * 100 : 0; page.querySelector('#roi').textContent = `${roi.toFixed(2)}%`; page.querySelector('#roi').classList.toggle('positive', roi >= 0); page.querySelector('#roi').classList.toggle('negative', roi < 0); if (costChart) { costChart.data.datasets[0].data = [purchaseCost, headTripCost, fbaFeeRMB, referralFeeRMB, otherCostRMB]; costChart.update(); } } page.querySelectorAll('input[type="number"]').forEach(input => input.addEventListener('input', calculateProfit)); initializeChart(); calculateProfit();
-            }
-
-            function initializeInventory() {
-                const page = document.getElementById('page-inventory');
-                page.innerHTML = `<main class="space-y-6 max-w-5xl mx-auto"><div id="inventory-list" class="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-6"></div><div class="text-center"><button id="add-product-btn" class="btn-primary font-bold py-3 px-6 rounded-lg shadow-md hover:shadow-lg transition-shadow">+ 添加新商品</button></div></main>`;
-                const inventoryListEl = page.querySelector('#inventory-list');
-                page.querySelector('#add-product-btn').addEventListener('click', () => { let data = loadInventoryData(); data.push({ id: String(Date.now()), name: '新商品', warehouse: 0, transit: 0, production: 0, shipments: [] }); saveInventoryData(data); renderInventory(); });
-                inventoryListEl.addEventListener('input', (e) => { const form = e.target.closest('.add-shipment-form'); if (form) { const dateInput = form.querySelector('.shipment-date'); const quantityInput = form.querySelector('.shipment-quantity'); const submitButton = form.querySelector('.add-shipment-btn'); const isValid = dateInput.value && parseInt(quantityInput.value) > 0; submitButton.disabled = !isValid; } });
-                inventoryListEl.addEventListener('change', (e) => { if (e.target.matches('.product-name, .inventory-input')) { const card = e.target.closest('.card'); const id = card.dataset.id; let data = loadInventoryData(); const product = data.find(p => p.id == id); if(product) { if (e.target.classList.contains('product-name')) { product.name = e.target.value; } else { const type = e.target.dataset.type; product[type] = parseInt(e.target.value) || 0; const totalStock = (parseInt(product.warehouse) || 0) + (parseInt(product.transit) || 0) + (parseInt(product.production) || 0); card.querySelector('.total-stock').textContent = totalStock; } saveInventoryData(data); } } });
-                inventoryListEl.addEventListener('click', (e) => { const card = e.target.closest('.card'); if (!card) return; const productId = card.dataset.id; if (e.target.matches('.delete-product-btn')) { showConfirmModal('确定要删除这个商品及其所有记录吗？', () => { let data = loadInventoryData(); data = data.filter(p => p.id !== productId); saveInventoryData(data); renderInventory(); }); } else if (e.target.matches('.toggle-shipment-btn')) { const details = card.querySelector('.shipment-details'); details.classList.toggle('expanded'); e.target.innerHTML = details.classList.contains('expanded') ? '收起记录 &#9652;' : '发货记录 &#9662;'; } else if (e.target.matches('.delete-shipment-btn')) { const shipmentId = e.target.dataset.shipmentId; showConfirmModal('确定要删除这条发货记录吗？', () => { let data = loadInventoryData(); const product = data.find(p => p.id == productId); if (product && product.shipments) { product.shipments = product.shipments.filter(s => s.id !== shipmentId); saveInventoryData(data); renderInventory(); } }); } });
-                inventoryListEl.addEventListener('submit', (e) => { if (e.target.matches('.add-shipment-form')) { e.preventDefault(); const card = e.target.closest('.card'); const productId = card.dataset.id; let data = loadInventoryData(); const product = data.find(p => p.id == productId); const date = card.querySelector('.shipment-date').value; const quantity = parseInt(card.querySelector('.shipment-quantity').value); const notes = card.querySelector('.shipment-notes').value; if (!product.shipments) product.shipments = []; product.shipments.push({ id: Date.now().toString(), date, quantity, notes }); e.target.reset(); card.querySelector('.shipment-date').valueAsDate = new Date(); e.target.querySelector('.add-shipment-btn').disabled = true; saveInventoryData(data); renderInventory(); } });
-            }
-
-            function renderInventory() {
-                const inventoryListEl = document.getElementById('inventory-list');
-                if(!inventoryListEl) return;
-                const inventoryData = loadInventoryData();
-                const expandedStates = new Map();
-                inventoryListEl.querySelectorAll('.card').forEach(card => { if (card.querySelector('.shipment-details.expanded')) { expandedStates.set(card.dataset.id, true); } });
-                inventoryListEl.innerHTML = '';
-                if (inventoryData.length === 0) { inventoryListEl.innerHTML = `<p class="text-gray-500 text-center col-span-full">暂无商品，请添加新商品开始记录。</p>`; } else { inventoryData.forEach(product => { const card = document.createElement('div'); card.className = 'card p-4 space-y-3'; card.dataset.id = product.id; const totalStock = (parseInt(product.warehouse) || 0) + (parseInt(product.transit) || 0) + (parseInt(product.production) || 0); let shipmentsHTML = ''; if (product.shipments && product.shipments.length > 0) { product.shipments.sort((a, b) => new Date(b.date) - new Date(a.date)); shipmentsHTML = product.shipments.map(shipment => `<div class="shipment-record flex justify-between items-center text-xs py-1 border-b border-dashed"><span>${shipment.date}</span><span class="font-medium">${shipment.quantity} 件</span><span class="text-gray-500 truncate w-1/3 text-right" title="${shipment.notes}">${shipment.notes || ''}</span><button class="delete-shipment-btn text-red-400 hover:text-red-600 ml-2 font-bold" data-shipment-id="${shipment.id}">&times;</button></div>`).join(''); } else { shipmentsHTML = '<p class="text-xs text-gray-400 text-center py-2">暂无发货记录</p>'; } const isExpanded = expandedStates.get(product.id); card.innerHTML = `<div class="flex justify-between items-start"><input type="text" value="${product.name}" placeholder="输入商品名称或SKU" class="product-name text-lg font-bold w-full border-0 p-1 -m-1 focus:ring-2 focus:ring-amber-200 rounded"><button class="delete-product-btn text-gray-400 hover:text-red-500 transition-colors ml-2 p-1 text-2xl font-bold">&times;</button></div><div><div class="flex justify-between items-center text-sm"><label class="text-gray-600">亚马逊库存:</label><input type="number" class="inventory-input w-24 text-right font-medium border-gray-300 rounded-md shadow-sm" data-type="warehouse" value="${product.warehouse}"></div><div class="flex justify-between items-center text-sm mt-2"><label class="text-gray-600">头程在途:</label><input type="number" class="inventory-input w-24 text-right font-medium border-gray-300 rounded-md shadow-sm" data-type="transit" value="${product.transit}"></div><div class="flex justify-between items-center text-sm mt-2"><label class="text-gray-600">工厂生产:</label><input type="number" class="inventory-input w-24 text-right font-medium border-gray-300 rounded-md shadow-sm" data-type="production" value="${product.production}"></div></div><div class="border-t pt-2 mt-2"><div class="flex justify-between items-center font-bold text-base"><span>总计:</span><span class="total-stock">${totalStock}</span></div></div><div class="border-t pt-3 mt-2"><button class="toggle-shipment-btn text-sm font-medium text-amber-600 w-full text-center py-1 rounded hover:bg-amber-50">${isExpanded ? '收起记录 &#9652;' : '发货记录 &#9662;'}</button><div class="shipment-details mt-2 ${isExpanded ? 'expanded' : ''}"><h4 class="text-sm font-semibold mb-2">历史记录</h4><div class="shipment-history-list space-y-1">${shipmentsHTML}</div><h4 class="text-sm font-semibold mt-4 mb-2 border-t pt-3">添加新记录</h4><form class="add-shipment-form space-y-2"><input type="date" class="shipment-date w-full border-gray-300 rounded-md shadow-sm text-sm" required><input type="number" placeholder="发货数量" class="shipment-quantity w-full border-gray-300 rounded-md shadow-sm text-sm" required min="1"><input type="text" placeholder="备注 (可选)" class="shipment-notes w-full border-gray-300 rounded-md shadow-sm text-sm"><button type="submit" class="add-shipment-btn btn-primary w-full text-sm py-2 rounded-md" disabled>保存记录</button></form></div></div>`; inventoryListEl.appendChild(card); card.querySelector('.shipment-date').valueAsDate = new Date(); }); }
-            }
-            
-            const INVENTORY_STORAGE_KEY = 'amazonInventoryData';
-            function loadInventoryData() { return JSON.parse(localStorage.getItem(INVENTORY_STORAGE_KEY)) || []; }
-            function saveInventoryData(data) { localStorage.setItem(INVENTORY_STORAGE_KEY, JSON.stringify(data)); }
-
-            function initializePurchase() {
-                const page = document.getElementById('page-purchase');
-                page.innerHTML = `<main class="space-y-6 card p-6"><h2 class="text-xl font-semibold text-gray-700">采购记录</h2><div class="table-responsive"><table class="w-full text-sm text-left text-gray-600 data-table"><thead><tr class="text-xs text-gray-700 uppercase bg-gray-100"><th class="px-4 py-3 text-center">采购日期</th><th class="px-4 py-3 text-center">产品/SKU</th><th class="px-4 py-3 text-center">颜色</th><th class="px-4 py-3 text-center">数量</th><th class="px-4 py-3 text-center">单价 (¥)</th><th class="px-4 py-3 text-center">总金额 (¥)</th><th class="px-4 py-3 text-center">状态</th><th class="px-4 py-3 text-center">备注</th><th class="px-4 py-3 text-center">操作</th></tr></thead><tbody id="purchase-table-body"></tbody></table></div><div class="border-t pt-4 mt-4"><h3 class="text-lg font-semibold mb-2">添加新采购记录</h3><form id="add-purchase-form" class="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-4 gap-4 items-end"><div><label class="block text-xs font-medium text-gray-600">日期</label><input type="date" id="purchase-date" class="mt-1 w-full border-gray-300 rounded-md shadow-sm" required></div><div><label class="block text-xs font-medium text-gray-600">产品/SKU</label><input type="text" id="purchase-sku" placeholder="产品名称或SKU" class="mt-1 w-full border-gray-300 rounded-md shadow-sm" required></div><div><label class="block text-xs font-medium text-gray-600">颜色</label><input type="text" id="purchase-color" placeholder="可选" class="mt-1 w-full border-gray-300 rounded-md shadow-sm"></div><div><label class="block text-xs font-medium text-gray-600">数量</label><input type="number" id="purchase-qty" placeholder="0" class="mt-1 w-full border-gray-300 rounded-md shadow-sm" required min="1"></div><div><label class="block text-xs font-medium text-gray-600">单价 (¥)</label><input type="number" id="purchase-price" placeholder="0.00" class="mt-1 w-full border-gray-300 rounded-md shadow-sm" required step="0.01" min="0"></div><div><label class="block text-xs font-medium text-gray-600">状态</label><select id="purchase-status" class="mt-1 w-full border-gray-300 rounded-md shadow-sm"><option>已下单</option><option>生产中</option><option>已发货</option><option>已入库</option></select></div><div class="md:col-span-2"><label class="block text-xs font-medium text-gray-600">备注</label><input type="text" id="purchase-notes" placeholder="可选" class="mt-1 w-full border-gray-300 rounded-md shadow-sm"></div><div class="lg:col-span-4 text-right"><button type="submit" class="btn-primary font-bold py-2 px-6 rounded-lg shadow-sm">添加记录</button></div></form></div></main>`;
-                page.querySelector('#add-purchase-form').addEventListener('submit', (e) => { e.preventDefault(); const date = page.querySelector('#purchase-date').value; const sku = page.querySelector('#purchase-sku').value; const color = page.querySelector('#purchase-color').value; const qty = parseFloat(page.querySelector('#purchase-qty').value); const price = parseFloat(page.querySelector('#purchase-price').value); const status = page.querySelector('#purchase-status').value; const notes = page.querySelector('#purchase-notes').value; if(date && sku && qty > 0 && price >= 0) { const newRecord = { id: Date.now().toString(), date, sku, color, qty, price, total: qty * price, status, notes }; let data = loadPurchaseData(); data.push(newRecord); savePurchaseData(data); renderPurchaseLog(); e.target.reset(); page.querySelector('#purchase-date').valueAsDate = new Date(); } });
-                page.querySelector('#purchase-table-body').addEventListener('click', e => { if (e.target.matches('.delete-purchase-btn')) { const id = e.target.dataset.id; showConfirmModal('确定要删除这条采购记录吗？', () => { let data = loadPurchaseData(); data = data.filter(r => r.id !== id); savePurchaseData(data); renderPurchaseLog(); }); } });
-                page.querySelector('#purchase-date').valueAsDate = new Date();
-            }
-
-            function renderPurchaseLog() {
-                const tableBody = document.getElementById('purchase-table-body');
-                if(!tableBody) return;
-                const purchaseData = loadPurchaseData();
-                purchaseData.sort((a, b) => new Date(b.date) - new Date(a.date));
-                tableBody.innerHTML = '';
-                if(purchaseData.length === 0) {
-                    tableBody.innerHTML = `<tr><td colspan="9" class="text-center text-gray-500 py-4">暂无采购记录。</td></tr>`;
-                } else {
-                    purchaseData.forEach(r => {
-                        const row = document.createElement('tr');
-                        row.className = 'border-b';
-                        row.innerHTML = `<td class="px-4 py-2 text-center">${r.date}</td><td class="px-4 py-2 text-center">${r.sku}</td><td class="px-4 py-2 text-center">${r.color}</td><td class="px-4 py-2 text-center">${r.qty}</td><td class="px-4 py-2 text-center">${r.price.toFixed(2)}</td><td class="px-4 py-2 font-medium text-center">${r.total.toFixed(2)}</td><td class="px-4 py-2 text-center">${r.status}</td><td class="px-4 py-2 text-gray-500 truncate text-center" title="${r.notes}">${r.notes}</td><td class="px-4 py-2 text-center"><button class="delete-purchase-btn text-red-500 hover:text-red-700 font-bold" data-id="${r.id}">&times;</button></td>`;
-                        tableBody.appendChild(row);
-                    });
+            if (user) {
+                userId = user.uid;
+                if (!isAppInitialized) {
+                    initializeAppUI();
+                    isAppInitialized = true;
                 }
+                switchView('app');
+                setupUserInfo(user);
+                loadAppDataFromFirestore(user.metadata.creationTime === user.metadata.lastSignInTime);
+            } else {
+                userId = null;
+                switchView('auth');
             }
-
-            const PURCHASE_STORAGE_KEY = 'amazonPurchaseLogData';
-            function loadPurchaseData() { return JSON.parse(localStorage.getItem(PURCHASE_STORAGE_KEY)) || []; }
-            function savePurchaseData(data) { localStorage.setItem(PURCHASE_STORAGE_KEY, JSON.stringify(data)); }
-            
-            function initializeShipment() {
-                const page = document.getElementById('page-shipment');
-                page.innerHTML = `<main class="space-y-6 card p-6"><h2 class="text-xl font-semibold text-gray-700">出货记录</h2><div class="table-responsive"><table class="w-full text-sm text-left text-gray-600 data-table"><thead><tr class="text-xs text-gray-700 uppercase bg-gray-100"><th class="px-4 py-3 text-center">出货日期</th><th class="px-4 py-3 text-center">产品/SKU</th><th class="px-4 py-3 text-center">颜色</th><th class="px-4 py-3 text-center">数量</th><th class="px-4 py-3 text-center">操作</th></tr></thead><tbody id="shipment-table-body"></tbody></table></div><div class="border-t pt-4 mt-4"><h3 class="text-lg font-semibold mb-2">添加新出货记录</h3><form id="add-shipment-form" class="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-4 gap-4 items-end"><div><label class="block text-xs font-medium text-gray-600">日期</label><input type="date" id="shipment-date" class="mt-1 w-full border-gray-300 rounded-md shadow-sm" required></div><div><label class="block text-xs font-medium text-gray-600">产品/SKU</label><input type="text" id="shipment-sku" placeholder="产品名称或SKU" class="mt-1 w-full border-gray-300 rounded-md shadow-sm" required></div><div><label class="block text-xs font-medium text-gray-600">颜色</label><input type="text" id="shipment-color" placeholder="可选" class="mt-1 w-full border-gray-300 rounded-md shadow-sm"></div><div><label class="block text-xs font-medium text-gray-600">数量</label><input type="number" id="shipment-qty" placeholder="0" class="mt-1 w-full border-gray-300 rounded-md shadow-sm" required min="1"></div><div class="lg:col-span-4 text-right"><button type="submit" class="btn-primary font-bold py-2 px-6 rounded-lg shadow-sm">添加记录</button></div></form></div></main>`;
-                page.querySelector('#add-shipment-form').addEventListener('submit', (e) => { e.preventDefault(); const date = page.querySelector('#shipment-date').value; const sku = page.querySelector('#shipment-sku').value; const color = page.querySelector('#shipment-color').value; const qty = parseFloat(page.querySelector('#shipment-qty').value); if(date && sku && qty > 0) { const newRecord = { id: Date.now().toString(), date, sku, color, qty }; let data = loadShipmentData(); data.push(newRecord); saveShipmentData(data); renderShipmentLog(); e.target.reset(); page.querySelector('#shipment-date').valueAsDate = new Date(); } });
-                page.querySelector('#shipment-table-body').addEventListener('click', e => { if (e.target.matches('.delete-shipment-btn')) { const id = e.target.dataset.id; showConfirmModal('确定要删除这条出货记录吗？', () => { let data = loadShipmentData(); data = data.filter(r => r.id !== id); saveShipmentData(data); renderShipmentLog(); }); } });
-                page.querySelector('#shipment-date').valueAsDate = new Date();
-            }
-
-            function renderShipmentLog() {
-                const tableBody = document.getElementById('shipment-table-body');
-                if(!tableBody) return;
-                const shipmentData = loadShipmentData();
-                shipmentData.sort((a, b) => new Date(b.date) - new Date(a.date));
-                tableBody.innerHTML = '';
-                if(shipmentData.length === 0) {
-                    tableBody.innerHTML = `<tr><td colspan="5" class="text-center text-gray-500 py-4">暂无出货记录。</td></tr>`;
-                } else {
-                    shipmentData.forEach(r => {
-                        const row = document.createElement('tr');
-                        row.className = 'border-b';
-                        row.innerHTML = `<td class="px-4 py-2 text-center">${r.date}</td><td class="px-4 py-2 text-center">${r.sku}</td><td class="px-4 py-2 text-center">${r.color}</td><td class="px-4 py-2 text-center">${r.qty}</td><td class="px-4 py-2 text-center"><button class="delete-shipment-btn text-red-500 hover:text-red-700 font-bold" data-id="${r.id}">&times;</button></td>`;
-                        tableBody.appendChild(row);
-                    });
-                }
-            }
-
-            const SHIPMENT_STORAGE_KEY = 'amazonShipmentLogData';
-            function loadShipmentData() { return JSON.parse(localStorage.getItem(SHIPMENT_STORAGE_KEY)) || []; }
-            function saveShipmentData(data) { localStorage.setItem(SHIPMENT_STORAGE_KEY, JSON.stringify(data)); }
-            
-            initializeApp();
         });
+
+        function switchView(viewName) {
+            document.querySelectorAll('.view').forEach(v => v.classList.remove('active'));
+            document.getElementById(`${viewName}-view`).classList.add('active');
+        }
+
+        function setupUserInfo(user) {
+            const container = document.getElementById('user-info');
+            if(container) {
+                container.innerHTML = `<span>${user.email}</span><button id="logout-btn" class="ml-4 text-amber-600 hover:underline">登出</button>`;
+                document.getElementById('logout-btn').addEventListener('click', () => signOut(auth));
+            }
+        }
+
+        function getDbRef() { return doc(db, 'artifacts', appId, 'users', userId); }
+
+        function loadAppDataFromFirestore(isNewUser) {
+            const dbRef = getDbRef();
+            dbUnsubscribe = onSnapshot(dbRef, (docSnap) => {
+                if (docSnap.exists() && docSnap.data().appData) {
+                    appData = docSnap.data().appData;
+                } else {
+                    appData = createDefaultUserData();
+                    if (isNewUser) {
+                        const localInventory = localStorage.getItem('amazonInventoryData');
+                        const localPurchase = localStorage.getItem('amazonPurchaseLogData');
+                        const localShipment = localStorage.getItem('amazonShipmentLogData');
+                        if (localInventory || localPurchase || localShipment) {
+                             setTimeout(() => {
+                                showConfirmModal('检测到您有本地数据，是否要迁移到新账户？', () => {
+                                    appData.inventory = localInventory ? JSON.parse(localInventory) : [];
+                                    appData.purchaseLog = localPurchase ? JSON.parse(localPurchase) : [];
+                                    appData.shipmentLog = localShipment ? JSON.parse(localShipment) : [];
+                                    saveAppData();
+                                }, '迁移数据');
+                            }, 500);
+                        }
+                    }
+                    saveAppData();
+                }
+                renderActivePage();
+            });
+        }
+        
+        function createDefaultUserData() {
+            return { inventory: [], purchaseLog: [], shipmentLog: [] };
+        }
+
+        function saveAppData() {
+            if (!userId) return;
+            const dbRef = getDbRef();
+            setDoc(dbRef, { appData }).catch(error => console.error("Error saving data: ", error));
+        }
+
+        function initializeAppUI() {
+            initializeCalculator();
+            initializeInventory();
+            initializePurchase();
+            initializeShipment();
+            setupCoreEventListeners();
+        }
+        
+        const confirmModal = document.getElementById('confirm-modal');
+        const modalText = document.getElementById('modal-text');
+        const modalConfirmBtn = document.getElementById('modal-confirm-btn');
+        const modalCancelBtn = document.getElementById('modal-cancel-btn');
+        let confirmCallback = null;
+
+        function showConfirmModal(text, onConfirm, confirmText = '确定删除') {
+            modalText.textContent = text;
+            modalConfirmBtn.textContent = confirmText;
+            confirmCallback = onConfirm;
+            confirmModal.classList.add('visible');
+        }
+
+        function hideConfirmModal() {
+            confirmModal.classList.remove('visible');
+            confirmCallback = null;
+        }
+
+        // --- All other functions (initialization, rendering, event listeners) go here ---
+        // (The full implementation is provided below for completeness)
+        
+        function setupCoreEventListeners() {
+            const authForm = document.getElementById('auth-form');
+            const authErrorEl = document.getElementById('auth-error');
+            document.getElementById('login-btn').addEventListener('click', (e) => { e.preventDefault(); authErrorEl.textContent = ''; signInWithEmailAndPassword(auth, authForm.email.value, authForm.password.value).catch(err => authErrorEl.textContent = '登录失败，请检查邮箱和密码。'); });
+            document.getElementById('register-btn').addEventListener('click', () => { authErrorEl.textContent = ''; createUserWithEmailAndPassword(auth, authForm.email.value, authForm.password.value).catch(err => { if (err.code === 'auth/weak-password') authErrorEl.textContent = '注册失败：密码需至少6位。'; else if (err.code === 'auth/email-already-in-use') authErrorEl.textContent = '注册失败：该邮箱已被注册。'; else authErrorEl.textContent = '注册失败，请重试。'; }); });
+            document.querySelectorAll('.nav-tab').forEach(tab => { tab.addEventListener('click', (e) => { document.querySelectorAll('.nav-tab').forEach(t => t.classList.remove('active')); document.querySelectorAll('.page').forEach(p => p.classList.remove('active')); e.currentTarget.classList.add('active'); document.getElementById(`page-${e.currentTarget.id.split('-')[1]}`).classList.add('active'); renderActivePage(); }); });
+            modalConfirmBtn.addEventListener('click', () => { if (confirmCallback) confirmCallback(); hideConfirmModal(); });
+            modalCancelBtn.addEventListener('click', hideConfirmModal);
+            confirmModal.addEventListener('click', (e) => { if (e.target === confirmModal) hideConfirmModal(); });
+            
+            // AI Modal listeners
+            const aiModal = document.getElementById('ai-modal');
+            document.getElementById('ai-modal-close-btn').addEventListener('click', () => aiModal.classList.remove('visible'));
+            const keywordModal = document.getElementById('keyword-modal');
+            document.getElementById('keyword-modal-cancel-btn').addEventListener('click', () => keywordModal.classList.remove('visible'));
+        }
+
+        function renderActivePage() {
+            const activeTab = document.querySelector('.nav-tab.active');
+            if (!activeTab) return;
+            const pageId = activeTab.id.split('-')[1];
+            if (pageId === 'inventory') renderInventory();
+            else if (pageId === 'purchase') renderPurchaseLog();
+            else if (pageId === 'shipment') renderShipmentLog();
+        }
+
+        // --- GEMINI API ---
+        async function callGeminiAPI(prompt, title) {
+            const aiModal = document.getElementById('ai-modal');
+            const aiModalTitle = document.getElementById('ai-modal-title');
+            const aiModalContent = document.getElementById('ai-modal-content');
+
+            aiModalTitle.textContent = title;
+            aiModalContent.innerHTML = `<div class="modal-spinner mx-auto"></div>`;
+            aiModal.classList.add('visible');
+
+            const apiKey = ""; 
+            const apiUrl = `https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash-preview-05-20:generateContent?key=${apiKey}`;
+            const payload = { contents: [{ parts: [{ text: prompt }] }] };
+
+            try {
+                const response = await fetch(apiUrl, {
+                    method: 'POST',
+                    headers: { 'Content-Type': 'application/json' },
+                    body: JSON.stringify(payload)
+                });
+                if (!response.ok) {
+                    throw new Error(`API Error: ${response.statusText}`);
+                }
+                const result = await response.json();
+                const text = result.candidates?.[0]?.content?.parts?.[0]?.text;
+                if (text) {
+                    aiModalContent.innerHTML = `<div class="ai-response">${text}</div>`;
+                } else {
+                    aiModalContent.textContent = '未能获取AI建议，请稍后重试。';
+                }
+            } catch (error) {
+                console.error("Gemini API call failed:", error);
+                aiModalContent.textContent = `请求失败: ${error.message}`;
+            }
+        }
+
+        function initializeCalculator() {
+            const page = document.getElementById('page-calculator');
+            page.innerHTML = `<main class="grid grid-cols-1 lg:grid-cols-3 gap-8 max-w-5xl mx-auto"><div class="lg:col-span-2 space-y-6"><div class="card p-6"><h2 class="text-xl font-semibold mb-4 border-b pb-2 text-gray-700">核心参数</h2><div class="grid grid-cols-1 sm:grid-cols-2 gap-4"><div><label for="exchange-rate" class="block text-sm font-medium text-gray-700">美元-人民币汇率</label><input type="number" id="exchange-rate" class="mt-1 focus:ring-amber-500 focus:border-amber-500 block w-full pl-4 pr-12 sm:text-sm border-gray-300 rounded-md" value="7.25"></div></div></div><div class="card p-6"><h2 class="text-xl font-semibold mb-4 border-b pb-2 text-gray-700">收入与成本（单件）</h2><div class="grid grid-cols-1 sm:grid-cols-2 gap-x-6 gap-y-4"><div><label for="selling-price" class="block text-sm font-medium text-gray-700">商品售价 (美元)</label><div class="mt-1 relative"><div class="absolute inset-y-0 left-0 pl-3 flex items-center pointer-events-none text-gray-500 sm:text-sm">$</div><input type="number" id="selling-price" class="focus:ring-amber-500 focus:border-amber-500 block w-full pl-7 pr-4 sm:text-sm border-gray-300 rounded-md" placeholder="0.00"></div></div><div><label for="purchase-cost" class="block text-sm font-medium text-gray-700">采购成本 (人民币)</label><div class="mt-1 relative"><div class="absolute inset-y-0 left-0 pl-3 flex items-center pointer-events-none text-gray-500 sm:text-sm">¥</div><input type="number" id="purchase-cost" class="focus:ring-amber-500 focus:border-amber-500 block w-full pl-7 pr-4 sm:text-sm border-gray-300 rounded-md" placeholder="0.00"></div></div><div><label for="head-trip-cost" class="block text-sm font-medium text-gray-700">头程运费 (人民币)</label><div class="mt-1 relative"><div class="absolute inset-y-0 left-0 pl-3 flex items-center pointer-events-none text-gray-500 sm:text-sm">¥</div><input type="number" id="head-trip-cost" class="focus:ring-amber-500 focus:border-amber-500 block w-full pl-7 pr-4 sm:text-sm border-gray-300 rounded-md" placeholder="0.00"></div></div><div><label for="fba-fee" class="block text-sm font-medium text-gray-700">FBA配送费 (美元)</label><div class="mt-1 relative"><div class="absolute inset-y-0 left-0 pl-3 flex items-center pointer-events-none text-gray-500 sm:text-sm">$</div><input type="number" id="fba-fee" class="focus:ring-amber-500 focus:border-amber-500 block w-full pl-7 pr-4 sm:text-sm border-gray-300 rounded-md" placeholder="0.00"></div></div><div><label for="referral-fee" class="block text-sm font-medium text-gray-700">销售佣金 (美元)</label><div class="mt-1 relative"><div class="absolute inset-y-0 left-0 pl-3 flex items-center pointer-events-none text-gray-500 sm:text-sm">$</div><input type="number" id="referral-fee" class="focus:ring-amber-500 focus:border-amber-500 block w-full pl-7 pr-4 sm:text-sm border-gray-300 rounded-md" placeholder="0.00"></div></div><div><label for="other-cost" class="block text-sm font-medium text-gray-700">其他成本 (美元)</label><div class="mt-1 relative"><div class="absolute inset-y-0 left-0 pl-3 flex items-center pointer-events-none text-gray-500 sm:text-sm">$</div><input type="number" id="other-cost" class="focus:ring-amber-500 focus:border-amber-500 block w-full pl-7 pr-4 sm:text-sm border-gray-300 rounded-md" placeholder="0.00"></div></div></div></div></div><div class="space-y-6"><div class="card p-6 text-center"><h3 class="text-lg font-medium text-gray-600">单件利润 (人民币)</h3><p id="profit-value" class="text-2xl font-bold my-2">¥0.00</p></div><div class="card p-6 text-center"><h3 class="text-lg font-medium text-gray-600">利润率</h3><p id="profit-margin" class="text-3xl font-bold my-2">0.00%</p></div><div class="card p-6 text-center"><h3 class="text-lg font-medium text-gray-600">投资回报率 (ROI)</h3><p id="roi" class="text-3xl font-bold my-2">0.00%</p></div><div class="card p-6"><h3 class="text-lg font-medium text-gray-700 text-center mb-4">成本构成</h3><div class="chart-container"><canvas id="cost-chart"></canvas></div></div></div></main>`;
+            let costChart; const ctx = page.querySelector('#cost-chart').getContext('2d'); const chartColors = ['#FFC857', '#E9724C', '#C5283D', '#48A9A6', '#3A6EA5']; function initializeChart() { if (costChart) costChart.destroy(); costChart = new Chart(ctx, { type: 'doughnut', data: { labels: ['采购成本', '头程运费', 'FBA配送费', '销售佣金', '其他'], datasets: [{ data: [1, 1, 1, 1, 1], backgroundColor: chartColors, borderColor: '#FDFBF8', borderWidth: 2 }] }, options: { responsive: true, maintainAspectRatio: false, cutout: '60%', plugins: { legend: { position: 'bottom', labels: { padding: 15, font: { size: 12 }}}, tooltip: { callbacks: { label: (c) => `${c.label || ''}: ¥${c.parsed.toFixed(2)}`}} } } }); } function calculateProfit() { const exchangeRate = parseFloat(page.querySelector('#exchange-rate').value) || 7.25; const sellingPriceUSD = parseFloat(page.querySelector('#selling-price').value) || 0; const sellingPriceRMB = sellingPriceUSD * exchangeRate; const purchaseCost = parseFloat(page.querySelector('#purchase-cost').value) || 0; const headTripCost = parseFloat(page.querySelector('#head-trip-cost').value) || 0; const fbaFee = parseFloat(page.querySelector('#fba-fee').value) || 0; const referralFee = parseFloat(page.querySelector('#referral-fee').value) || 0; const otherCost = parseFloat(page.querySelector('#other-cost').value) || 0; const fbaFeeRMB = fbaFee * exchangeRate; const referralFeeRMB = referralFee * exchangeRate; const otherCostRMB = otherCost * exchangeRate; const totalCost = purchaseCost + headTripCost + fbaFeeRMB + referralFeeRMB + otherCostRMB; const grossProfit = sellingPriceRMB - totalCost; page.querySelector('#profit-value').textContent = `¥${grossProfit.toFixed(2)}`; page.querySelector('#profit-value').classList.toggle('positive', grossProfit >= 0); page.querySelector('#profit-value').classList.toggle('negative', grossProfit < 0); const profitMargin = sellingPriceRMB > 0 ? (grossProfit / sellingPriceRMB) * 100 : 0; page.querySelector('#profit-margin').textContent = `${profitMargin.toFixed(2)}%`; page.querySelector('#profit-margin').classList.toggle('positive', profitMargin >= 0); page.querySelector('#profit-margin').classList.toggle('negative', profitMargin < 0); const roi = totalCost > 0 ? (grossProfit / totalCost) * 100 : 0; page.querySelector('#roi').textContent = `${roi.toFixed(2)}%`; page.querySelector('#roi').classList.toggle('positive', roi >= 0); page.querySelector('#roi').classList.toggle('negative', roi < 0); if (costChart) { costChart.data.datasets[0].data = [purchaseCost, headTripCost, fbaFeeRMB, referralFeeRMB, otherCostRMB]; costChart.update(); } } page.querySelectorAll('input[type="number"]').forEach(input => input.addEventListener('input', calculateProfit)); initializeChart(); calculateProfit();
+        }
+
+        function initializeInventory() {
+            const page = document.getElementById('page-inventory');
+            page.innerHTML = `<main class="space-y-6 max-w-5xl mx-auto"><div id="inventory-list" class="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-6"></div><div class="text-center"><button id="add-product-btn" class="btn-primary font-bold py-3 px-6 rounded-lg shadow-md hover:shadow-lg transition-shadow">+ 添加新商品</button></div></main>`;
+            const inventoryListEl = page.querySelector('#inventory-list');
+            page.querySelector('#add-product-btn').addEventListener('click', () => { if(!appData.inventory) appData.inventory = []; appData.inventory.push({ id: String(Date.now()), name: '新商品', warehouse: 0, transit: 0, production: 0, shipments: [] }); saveAppData(); });
+            inventoryListEl.addEventListener('input', (e) => { const form = e.target.closest('.add-shipment-form'); if (form) { const dateInput = form.querySelector('.shipment-date'); const quantityInput = form.querySelector('.shipment-quantity'); const submitButton = form.querySelector('.add-shipment-btn'); const isValid = dateInput.value && parseInt(quantityInput.value) > 0; submitButton.disabled = !isValid; } });
+            inventoryListEl.addEventListener('change', (e) => { if (e.target.matches('.product-name, .inventory-input')) { const card = e.target.closest('.card'); const id = card.dataset.id; const product = appData.inventory.find(p => p.id == id); if(product) { if (e.target.classList.contains('product-name')) { product.name = e.target.value; } else { const type = e.target.dataset.type; product[type] = parseInt(e.target.value) || 0; const totalStock = (parseInt(product.warehouse) || 0) + (parseInt(product.transit) || 0) + (parseInt(product.production) || 0); card.querySelector('.total-stock').textContent = totalStock; } saveAppData(); } } });
+            inventoryListEl.addEventListener('click', (e) => { const card = e.target.closest('.card'); if (!card) return; const productId = card.dataset.id; if (e.target.matches('.delete-product-btn')) { showConfirmModal('确定要删除这个商品及其所有记录吗？', () => { appData.inventory = appData.inventory.filter(p => p.id !== productId); saveAppData(); }); } else if (e.target.matches('.toggle-shipment-btn')) { const details = card.querySelector('.shipment-details'); details.classList.toggle('expanded'); e.target.innerHTML = details.classList.contains('expanded') ? '收起记录 &#9652;' : '发货记录 &#9662;'; } else if (e.target.matches('.delete-shipment-btn')) { const shipmentId = e.target.dataset.shipmentId; showConfirmModal('确定要删除这条发货记录吗？', () => { const product = appData.inventory.find(p => p.id == productId); if (product && product.shipments) { product.shipments = product.shipments.filter(s => s.id !== shipmentId); saveAppData(); } }); } else if (e.target.matches('.get-reorder-suggestion-btn')) { const product = appData.inventory.find(p => p.id === productId); if (product) { const prompt = `我是一名亚马逊卖家。我的产品是‘${product.name}’，目前FBA仓库库存有${product.warehouse}件，在途库存${product.transit}件，工厂正在生产${product.production}件。根据一个典型的30天销售周期，以及考虑到生产和运输需要大约4-6周的时间，现在是下单采购补货的好时机吗？请给出一个简短、明确的建议（例如：‘建议立即补货’、‘建议少量补货’或‘暂不建议补货’），并附上一两句核心理由。`; callGeminiAPI(prompt, 'AI 补货建议'); } } else if (e.target.matches('.get-listing-copy-btn')) { const product = appData.inventory.find(p => p.id === productId); if (product) { const keywordModal = document.getElementById('keyword-modal'); const keywordForm = document.getElementById('keyword-form'); const keywordInput = document.getElementById('keyword-input'); keywordInput.value = ''; keywordModal.classList.add('visible'); keywordForm.onsubmit = (event) => { event.preventDefault(); const keywords = keywordInput.value; const prompt = `请扮演一位资深的亚马逊文案专家。我有一个产品，名称是‘${product.name}’，它的核心卖点是：‘${keywords}’。请用中文为我生成：\n1. 一个吸引人的亚马逊商品标题（150个字符以内）。\n2. 五个商品要点（bullet points），每个要点200个字符以内。\n文案风格应具有说服力，突出产品为顾客带来的好处，并适合在亚马逊平台展示。`; callGeminiAPI(prompt, 'AI 产品文案优化'); keywordModal.classList.remove('visible'); }; } } });
+            inventoryListEl.addEventListener('submit', (e) => { if (e.target.matches('.add-shipment-form')) { e.preventDefault(); const card = e.target.closest('.card'); const productId = card.dataset.id; const product = appData.inventory.find(p => p.id == productId); const date = card.querySelector('.shipment-date').value; const quantity = parseInt(card.querySelector('.shipment-quantity').value); const notes = card.querySelector('.shipment-notes').value; if (!product.shipments) product.shipments = []; product.shipments.push({ id: Date.now().toString(), date, quantity, notes }); e.target.reset(); card.querySelector('.shipment-date').valueAsDate = new Date(); e.target.querySelector('.add-shipment-btn').disabled = true; saveAppData(); } });
+        }
+        function renderInventory() {
+            const inventoryListEl = document.getElementById('inventory-list');
+            if(!inventoryListEl) return;
+            const inventoryData = appData.inventory || [];
+            const expandedStates = new Map();
+            inventoryListEl.querySelectorAll('.card').forEach(card => { if (card.querySelector('.shipment-details.expanded')) { expandedStates.set(card.dataset.id, true); } });
+            inventoryListEl.innerHTML = '';
+            if (inventoryData.length === 0) { inventoryListEl.innerHTML = `<p class="text-gray-500 text-center col-span-full">暂无商品，请添加新商品开始记录。</p>`; } else { inventoryData.forEach(product => { const card = document.createElement('div'); card.className = 'card p-4 space-y-3 flex flex-col'; card.dataset.id = product.id; const totalStock = (parseInt(product.warehouse) || 0) + (parseInt(product.transit) || 0) + (parseInt(product.production) || 0); let shipmentsHTML = ''; if (product.shipments && product.shipments.length > 0) { product.shipments.sort((a, b) => new Date(b.date) - new Date(a.date)); shipmentsHTML = product.shipments.map(shipment => `<div class="shipment-record flex justify-between items-center text-xs py-1 border-b border-dashed"><span>${shipment.date}</span><span class="font-medium">${shipment.quantity} 件</span><span class="text-gray-500 truncate w-1/3 text-right" title="${shipment.notes}">${shipment.notes || ''}</span><button class="delete-shipment-btn text-red-400 hover:text-red-600 ml-2 font-bold" data-shipment-id="${shipment.id}">&times;</button></div>`).join(''); } else { shipmentsHTML = '<p class="text-xs text-gray-400 text-center py-2">暂无发货记录</p>'; } const isExpanded = expandedStates.get(product.id); card.innerHTML = `<div class="flex-grow"><div class="flex justify-between items-start"><input type="text" value="${product.name}" placeholder="输入商品名称或SKU" class="product-name text-lg font-bold w-full border-0 p-1 -m-1 focus:ring-2 focus:ring-amber-200 rounded"><button class="delete-product-btn text-gray-400 hover:text-red-500 transition-colors ml-2 p-1 text-2xl font-bold">&times;</button></div><div><div class="flex justify-between items-center text-sm"><label class="text-gray-600">亚马逊库存:</label><input type="number" class="inventory-input w-24 text-right font-medium border-gray-300 rounded-md shadow-sm" data-type="warehouse" value="${product.warehouse}"></div><div class="flex justify-between items-center text-sm mt-2"><label class="text-gray-600">头程在途:</label><input type="number" class="inventory-input w-24 text-right font-medium border-gray-300 rounded-md shadow-sm" data-type="transit" value="${product.transit}"></div><div class="flex justify-between items-center text-sm mt-2"><label class="text-gray-600">工厂生产:</label><input type="number" class="inventory-input w-24 text-right font-medium border-gray-300 rounded-md shadow-sm" data-type="production" value="${product.production}"></div></div><div class="border-t pt-2 mt-2"><div class="flex justify-between items-center font-bold text-base"><span>总计:</span><span class="total-stock">${totalStock}</span></div></div></div><div class="border-t pt-3 mt-2 space-y-2"><div class="grid grid-cols-2 gap-2 text-sm"><button class="get-reorder-suggestion-btn btn-ai py-2 px-2 rounded-md">✨ 获取补货建议</button><button class="get-listing-copy-btn btn-ai py-2 px-2 rounded-md">✨ 优化产品文案</button></div><button class="toggle-shipment-btn text-sm font-medium text-amber-600 w-full text-center py-1 rounded hover:bg-amber-50">${isExpanded ? '收起记录 &#9652;' : '发货记录 &#9662;'}</button></div><div class="shipment-details ${isExpanded ? 'expanded' : ''}"><div class="border-t pt-2 mt-2"><h4 class="text-sm font-semibold mb-2">历史记录</h4><div class="shipment-history-list space-y-1">${shipmentsHTML}</div><h4 class="text-sm font-semibold mt-4 mb-2 border-t pt-3">添加新记录</h4><form class="add-shipment-form space-y-2"><input type="date" class="shipment-date w-full border-gray-300 rounded-md shadow-sm text-sm" required><input type="number" placeholder="发货数量" class="shipment-quantity w-full border-gray-300 rounded-md shadow-sm text-sm" required min="1"><input type="text" placeholder="备注 (可选)" class="shipment-notes w-full border-gray-300 rounded-md shadow-sm text-sm"><button type="submit" class="add-shipment-btn btn-primary w-full text-sm py-2 rounded-md" disabled>保存记录</button></form></div></div>`; inventoryListEl.appendChild(card); card.querySelector('.shipment-date').valueAsDate = new Date(); }); }
+        }
+
+        function initializePurchase() {
+             const page = document.getElementById('page-purchase');
+             page.innerHTML = `<main class="space-y-6 card p-6"><h2 class="text-xl font-semibold text-gray-700">采购记录</h2><div class="table-responsive"><table class="w-full text-sm text-left text-gray-600 data-table"><thead><tr class="text-xs text-gray-700 uppercase bg-gray-100"><th class="px-4 py-3 text-center">采购日期</th><th class="px-4 py-3 text-center">产品/SKU</th><th class="px-4 py-3 text-center">颜色</th><th class="px-4 py-3 text-center">数量</th><th class="px-4 py-3 text-center">单价 (¥)</th><th class="px-4 py-3 text-center">总金额 (¥)</th><th class="px-4 py-3 text-center">状态</th><th class="px-4 py-3 text-center">备注</th><th class="px-4 py-3 text-center">操作</th></tr></thead><tbody id="purchase-table-body"></tbody></table></div><div class="border-t pt-4 mt-4"><h3 class="text-lg font-semibold mb-2">添加新采购记录</h3><form id="add-purchase-form" class="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-4 gap-4 items-end"><div><label class="block text-xs font-medium text-gray-600">日期</label><input type="date" id="purchase-date" class="mt-1 w-full border-gray-300 rounded-md shadow-sm" required></div><div><label class="block text-xs font-medium text-gray-600">产品/SKU</label><input type="text" id="purchase-sku" placeholder="产品名称或SKU" class="mt-1 w-full border-gray-300 rounded-md shadow-sm" required></div><div><label class="block text-xs font-medium text-gray-600">颜色</label><input type="text" id="purchase-color" placeholder="可选" class="mt-1 w-full border-gray-300 rounded-md shadow-sm"></div><div><label class="block text-xs font-medium text-gray-600">数量</label><input type="number" id="purchase-qty" placeholder="0" class="mt-1 w-full border-gray-300 rounded-md shadow-sm" required min="1"></div><div><label class="block text-xs font-medium text-gray-600">单价 (¥)</label><input type="number" id="purchase-price" placeholder="0.00" class="mt-1 w-full border-gray-300 rounded-md shadow-sm" required step="0.01" min="0"></div><div><label class="block text-xs font-medium text-gray-600">状态</label><select id="purchase-status" class="mt-1 w-full border-gray-300 rounded-md shadow-sm"><option>已下单</option><option>生产中</option><option>已发货</option><option>已入库</option></select></div><div class="md:col-span-2"><label class="block text-xs font-medium text-gray-600">备注</label><input type="text" id="purchase-notes" placeholder="可选" class="mt-1 w-full border-gray-300 rounded-md shadow-sm"></div><div class="lg:col-span-4 text-right"><button type="submit" class="btn-primary font-bold py-2 px-6 rounded-lg shadow-sm">添加记录</button></div></form></div></main>`;
+             page.querySelector('#add-purchase-form').addEventListener('submit', (e) => { e.preventDefault(); const date = page.querySelector('#purchase-date').value; const sku = page.querySelector('#purchase-sku').value; const color = page.querySelector('#purchase-color').value; const qty = parseFloat(page.querySelector('#purchase-qty').value); const price = parseFloat(page.querySelector('#purchase-price').value); const status = page.querySelector('#purchase-status').value; const notes = page.querySelector('#purchase-notes').value; if(date && sku && qty > 0 && price >= 0) { if(!appData.purchaseLog) appData.purchaseLog = []; const newRecord = { id: Date.now().toString(), date, sku, color, qty, price, total: qty * price, status, notes }; appData.purchaseLog.push(newRecord); saveAppData(); e.target.reset(); page.querySelector('#purchase-date').valueAsDate = new Date(); } });
+             page.querySelector('#purchase-table-body').addEventListener('click', e => { if (e.target.matches('.delete-purchase-btn')) { const id = e.target.dataset.id; showConfirmModal('确定要删除这条采购记录吗？', () => { appData.purchaseLog = appData.purchaseLog.filter(r => r.id !== id); saveAppData(); }); } });
+             page.querySelector('#purchase-date').valueAsDate = new Date();
+        }
+        function renderPurchaseLog() {
+            const tableBody = document.getElementById('purchase-table-body');
+            if(!tableBody) return;
+            const purchaseData = appData.purchaseLog || [];
+            purchaseData.sort((a, b) => new Date(b.date) - new Date(a.date));
+            tableBody.innerHTML = '';
+            if(purchaseData.length === 0) { tableBody.innerHTML = `<tr><td colspan="9" class="text-center text-gray-500 py-4">暂无采购记录。</td></tr>`; } else { purchaseData.forEach(r => { const row = document.createElement('tr'); row.className = 'border-b'; row.innerHTML = `<td class="px-4 py-2 text-center">${r.date}</td><td class="px-4 py-2 text-center">${r.sku}</td><td class="px-4 py-2 text-center">${r.color}</td><td class="px-4 py-2 text-center">${r.qty}</td><td class="px-4 py-2 text-center">${r.price.toFixed(2)}</td><td class="px-4 py-2 font-medium text-center">${r.total.toFixed(2)}</td><td class="px-4 py-2 text-center">${r.status}</td><td class="px-4 py-2 text-gray-500 truncate text-center" title="${r.notes}">${r.notes}</td><td class="px-4 py-2 text-center"><button class="delete-purchase-btn text-red-500 hover:text-red-700 font-bold" data-id="${r.id}">&times;</button></td>`; tableBody.appendChild(row); }); }
+        }
+
+        function initializeShipment() {
+             const page = document.getElementById('page-shipment');
+             page.innerHTML = `<main class="space-y-6 card p-6"><h2 class="text-xl font-semibold text-gray-700">出货记录</h2><div class="table-responsive"><table class="w-full text-sm text-left text-gray-600 data-table"><thead><tr class="text-xs text-gray-700 uppercase bg-gray-100"><th class="px-4 py-3 text-center">出货日期</th><th class="px-4 py-3 text-center">产品/SKU</th><th class="px-4 py-3 text-center">颜色</th><th class="px-4 py-3 text-center">数量</th><th class="px-4 py-3 text-center">操作</th></tr></thead><tbody id="shipment-table-body"></tbody></table></div><div class="border-t pt-4 mt-4"><h3 class="text-lg font-semibold mb-2">添加新出货记录</h3><form id="add-shipment-form" class="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-4 gap-4 items-end"><div><label class="block text-xs font-medium text-gray-600">日期</label><input type="date" id="shipment-date" class="mt-1 w-full border-gray-300 rounded-md shadow-sm" required></div><div><label class="block text-xs font-medium text-gray-600">产品/SKU</label><input type="text" id="shipment-sku" placeholder="产品名称或SKU" class="mt-1 w-full border-gray-300 rounded-md shadow-sm" required></div><div><label class="block text-xs font-medium text-gray-600">颜色</label><input type="text" id="shipment-color" placeholder="可选" class="mt-1 w-full border-gray-300 rounded-md shadow-sm"></div><div><label class="block text-xs font-medium text-gray-600">数量</label><input type="number" id="shipment-qty" placeholder="0" class="mt-1 w-full border-gray-300 rounded-md shadow-sm" required min="1"></div><div class="lg:col-span-4 text-right"><button type="submit" class="btn-primary font-bold py-2 px-6 rounded-lg shadow-sm">添加记录</button></div></form></div></main>`;
+             page.querySelector('#add-shipment-form').addEventListener('submit', (e) => { e.preventDefault(); const date = page.querySelector('#shipment-date').value; const sku = page.querySelector('#shipment-sku').value; const color = page.querySelector('#shipment-color').value; const qty = parseFloat(page.querySelector('#shipment-qty').value); if(date && sku && qty > 0) { if(!appData.shipmentLog) appData.shipmentLog = []; const newRecord = { id: Date.now().toString(), date, sku, color, qty }; appData.shipmentLog.push(newRecord); saveAppData(); e.target.reset(); page.querySelector('#shipment-date').valueAsDate = new Date(); } });
+             page.querySelector('#shipment-table-body').addEventListener('click', e => { if (e.target.matches('.delete-shipment-btn')) { const id = e.target.dataset.id; showConfirmModal('确定要删除这条出货记录吗？', () => { appData.shipmentLog = appData.shipmentLog.filter(r => r.id !== id); saveAppData(); }); } });
+             page.querySelector('#shipment-date').valueAsDate = new Date();
+        }
+        function renderShipmentLog() {
+            const tableBody = document.getElementById('shipment-table-body');
+            if(!tableBody) return;
+            const shipmentData = appData.shipmentLog || [];
+            shipmentData.sort((a, b) => new Date(b.date) - new Date(a.date));
+            tableBody.innerHTML = '';
+            if(shipmentData.length === 0) { tableBody.innerHTML = `<tr><td colspan="5" class="text-center text-gray-500 py-4">暂无出货记录。</td></tr>`; } else { shipmentData.forEach(r => { const row = document.createElement('tr'); row.className = 'border-b'; row.innerHTML = `<td class="px-4 py-2 text-center">${r.date}</td><td class="px-4 py-2 text-center">${r.sku}</td><td class="px-4 py-2 text-center">${r.color}</td><td class="px-4 py-2 text-center">${r.qty}</td><td class="px-4 py-2 text-center"><button class="delete-shipment-btn text-red-500 hover:text-red-700 font-bold" data-id="${r.id}">&times;</button></td>`; tableBody.appendChild(row); }); }
+        }
+        
     </script>
 </body>
 </html>
